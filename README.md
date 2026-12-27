@@ -21,6 +21,8 @@ sign <datei.ipa>  direkt zu den Signier-Optionen
 | `make mac-dev` | Debug-Version mit dem Python-Teil aus dem Projektordner starten, ohne sie zu installieren |
 | `make mac-open`, `mac-stop`, `mac-restart` | Mac-App öffnen, beenden, neu starten |
 | `make mac-xcode` | Projekt in Xcode öffnen |
+| `make ios` | iPhone-App als unsignierte IPA bauen (`ios/build/Sign.ipa`) |
+| `make ios-xcode` | iPhone-Projekt in Xcode öffnen |
 
 ## Mac-App
 
@@ -37,6 +39,15 @@ Der Finder zeigt IPA-Dateien als normales Dokument mit dem Icon der enthaltenen 
 IPAs, Zertifikate und Tweaks lassen sich überall ins Fenster ziehen. Kürzel: ⌘O öffnen, ⌘↩ signieren, ⌘1–4 Bereiche, ⌘R neu laden.
 
 Änderungen an `signcli/` oder `mac/` brauchen `make mac`. `make mac-dev` nutzt den Python-Teil direkt aus dem Projektordner, dort reicht ein Neustart.
+
+## iPhone-App
+
+`ios/` enthält die Begleit-App für iPhone und iPad (SwiftUI, iOS 16+, Bundle-ID `local.sign.ios`, URL-Schema `sign://`). Sie basiert auf [Ksign](https://github.com/Nyasami/Ksign) und steht unter der GPLv3, Herkunft und Änderungen stehen in [`ios/README.md`](ios/README.md). Mit der Mac-App ist sie noch nicht verbunden.
+
+```
+make ios
+make run IPA=ios/build/Sign.ipa
+```
 
 ## Ordner
 

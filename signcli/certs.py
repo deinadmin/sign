@@ -13,7 +13,7 @@ from datetime import datetime
 from .paths import CERTS, LIBRARY, TOOLS, SignError, tool, trash, unique
 
 OPENSSL = "/usr/bin/openssl"  # LibreSSL: also reads old RC2 encrypted .p12 files
-SKIP = {"signcli", "tweaks", "signed", "tests", "bin", ".git"}
+SKIP = {"signcli", "tweaks", "signed", "tests", "bin", "ios", ".git"}
 SERVICE = "sign-cli"
 
 

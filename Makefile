@@ -1,4 +1,4 @@
-# Shortcuts for the `sign` command and the Mac app. `make` lists them.
+# Shortcuts for the `sign` command, the Mac app and the iPhone app. `make` lists them.
 PYTHON  := /usr/bin/python3
 APPS    ?= /Applications
 DERIVED := mac/build/derived
@@ -6,7 +6,7 @@ DERIVED := mac/build/derived
 RUNNING := [S]ign.app/Contents/MacOS/Sign$$
 
 .DEFAULT_GOAL := help
-.PHONY: help install run test mac mac-dev mac-open mac-stop mac-restart mac-xcode mac-project
+.PHONY: help install run test mac mac-dev mac-open mac-stop mac-restart mac-xcode mac-project ios ios-xcode
 
 help: ## Show this list
 	@awk -F ':.*## ' '/^[a-z-]+:.*## / { printf "  \033[1mmake %-12s\033[0m %s\n", $$1, $$2 }' $(MAKEFILE_LIST)
@@ -51,3 +51,9 @@ mac-project:
 	@command -v xcodegen >/dev/null || brew install xcodegen
 	@mkdir -p mac/build
 	cd mac && xcodegen generate --quiet
+
+ios: ## Build the iPhone app as an unsigned IPA (then: make run IPA=ios/build/Sign.ipa)
+	ios/build.sh
+
+ios-xcode: ## Open the iPhone project in Xcode
+	@open ios/Sign.xcodeproj
