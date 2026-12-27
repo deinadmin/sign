@@ -201,23 +201,6 @@
         }
       }
     },
-    "%lld certificates" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%lld Zertifikate"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%lld certificates"
-          }
-        }
-      }
-    },
     "%lld Days" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -898,23 +881,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Add Download…"
-          }
-        }
-      }
-    },
-    "Add features to apps" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Funktionen für Apps"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Add features to apps"
           }
         }
       }
@@ -1819,23 +1785,6 @@
         }
       }
     },
-    "Apps" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Apps"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Apps"
-          }
-        }
-      }
-    },
     "Apps signed with it will not install or open." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -1899,7 +1848,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Archivierung und Extrahierung"
+            "value" : "Archive & Entpacken"
           }
         },
         "vi" : {
@@ -1929,6 +1878,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Các điều chỉnh có sẵn"
+          }
+        }
+      }
+    },
+    "Background & Notifications" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hintergrund & Mitteilungen"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Background & Notifications"
           }
         }
       }
@@ -1989,6 +1955,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Mật khẩu sai"
+          }
+        }
+      }
+    },
+    "Best" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stark"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Best"
           }
         }
       }
@@ -2540,40 +2523,6 @@
         }
       }
     },
-    "Choose an App" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "App wählen"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Choose an App"
-          }
-        }
-      }
-    },
-    "Choose an app to sign" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "App zum Signieren wählen"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Choose an app to sign"
-          }
-        }
-      }
-    },
     "Choose Files…" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -2757,7 +2706,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Wähle, welche Library zum Extrahieren von Archiven benutzt werden sollen. ZIPFoundation wird für größere Dateien empfohlen oder falls Zip nicht funktioniert."
+            "value" : "ZIPFoundation eignet sich für große Dateien oder wenn Zip nicht funktioniert."
           }
         },
         "vi" : {
@@ -2863,7 +2812,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Kompressionsniveau"
+            "value" : "Komprimierung"
           }
         },
         "en" : {
@@ -4130,23 +4079,6 @@
         }
       }
     },
-    "Downloads & Background" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Downloads & Hintergrund"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Downloads & Background"
-          }
-        }
-      }
-    },
     "Dylibs" : {
       "comment" : "Dylibs isn't really supposed to be translated",
       "extractionState" : "manual",
@@ -4923,23 +4855,6 @@
         }
       }
     },
-    "Everything Sign has stored" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Alles, was Sign gespeichert hat"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Everything Sign has stored"
-          }
-        }
-      }
-    },
     "Executable" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -5383,7 +5298,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Extrahierungs-Library"
+            "value" : "Entpacken mit"
           }
         },
         "vi" : {
@@ -7115,7 +7030,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Von Dateien importieren"
+            "value" : "Aus Dateien importieren"
           }
         },
         "en" : {
@@ -7779,7 +7694,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Installationstyp"
+            "value" : "Installationsart"
           }
         },
         "en" : {
@@ -7867,40 +7782,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "iOS %@ or later"
-          }
-        }
-      }
-    },
-    "IPA files from the store stay in the Downloads folder. Turn this off to save space." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "IPA-Dateien aus dem Store bleiben im Ordner „Downloads“. Ausschalten spart Speicherplatz."
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "IPA files from the store stay in the Downloads folder. Turn this off to save space."
-          }
-        }
-      }
-    },
-    "IPA files from websites" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "IPA-Dateien von Websites"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "IPA files from websites"
           }
         }
       }
@@ -8036,30 +7917,13 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "App im Hintergrund laufen lassen"
+            "value" : "Im Hintergrund aktiv bleiben"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Cho phép chạy nền"
-          }
-        }
-      }
-    },
-    "Keep downloaded IPA files" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Geladene IPA-Dateien behalten"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Keep downloaded IPA files"
           }
         }
       }
@@ -8247,23 +8111,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Light"
-          }
-        }
-      }
-    },
-    "Link" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Link"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Link"
           }
         }
       }
@@ -9116,23 +8963,6 @@
         }
       }
     },
-    "No Other Icons" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Keine anderen Icons"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "No Other Icons"
-          }
-        }
-      }
-    },
     "No pairing file found, please import it." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -9346,7 +9176,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Benachrichtigen, wenn der download fertig ist"
+            "value" : "Mitteilung bei fertigem Download"
           }
         },
         "vi" : {
@@ -9434,7 +9264,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Verwende nur die Lokalhost-Adresse"
+            "value" : "Nur localhost-Adresse verwenden"
           }
         },
         "en" : {
@@ -10052,23 +9882,6 @@
         }
       }
     },
-    "Pick an IPA file, paste a link, or find an app in the store." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "IPA-Datei wählen, Link einfügen oder eine App im Store finden."
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Pick an IPA file, paste a link, or find an app in the store."
-          }
-        }
-      }
-    },
     "Pill" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -10567,6 +10380,23 @@
         }
       }
     },
+    "Proceed" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fortfahren"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Proceed"
+          }
+        }
+      }
+    },
     "Profile" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -10893,23 +10723,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Ký lại"
-          }
-        }
-      }
-    },
-    "Ready to Sign" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Bereit zum Signieren"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ready to Sign"
           }
         }
       }
@@ -12624,7 +12437,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Server (Empfohlen):\nBenutzt einen lokal gehosteten Server und itms-services:// um Applikationen zu installieren.\n\niDevice (Erweitert):\nBenutzt VPN und eine Pairingdatei. Schreibt auf den AFC und ruft manuell installd während die Aufnahme von Installationsfortschritt über einen Callback stattfindet.\nVorteil: Ist sehr stabil, braucht kein SSL Zertifikat oder extern gehosteten Server. Funktioniert stattdessen ähnlich wie ein Computer."
+            "value" : "Server (empfohlen):\nInstalliert über einen lokalen Server und itms-services://.\n\nidevice (für Fortgeschrittene):\nInstalliert über ein VPN und eine Kopplungsdatei, ähnlich wie ein Computer. Das ist sehr zuverlässig, zeigt den Fortschritt an und braucht weder SSL-Zertifikate noch einen externen Server."
           }
         },
         "vi" : {
@@ -12641,7 +12454,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Server-Typ"
+            "value" : "Servertyp"
           }
         },
         "en" : {
@@ -12826,7 +12639,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Logs beim Signieren anzeigen"
+            "value" : "Logs beim Signieren zeigen"
           }
         },
         "vi" : {
@@ -12856,7 +12669,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Blatt zeigen beim Exportieren"
+            "value" : "Teilen nach dem Export"
           }
         },
         "en" : {
@@ -13151,29 +12964,6 @@
         }
       }
     },
-    "Signed Apps" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "التطبيقات الموقعة"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Signierte Apps"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ứng dụng đã ký"
-          }
-        }
-      }
-    },
     "Signing" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -13268,7 +13058,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Signier-Optionen"
+            "value" : "Signieroptionen"
           }
         },
         "en" : {
@@ -13509,6 +13299,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Nguồn"
+          }
+        }
+      }
+    },
+    "Speed" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Schnell"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Speed"
           }
         }
       }
@@ -14579,19 +14386,19 @@
         }
       }
     },
-    "This app comes with a single icon." : {
+    "This action cannot be undone. Would you like to proceed?" : {
       "extractionState" : "manual",
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Diese App hat nur ein Icon."
+            "value" : "Das kann nicht rückgängig gemacht werden. Fortfahren?"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "This app comes with a single icon."
+            "value" : "This action cannot be undone. Would you like to proceed?"
           }
         }
       }
@@ -14710,7 +14517,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Dies wird die App am laufen lassen, selbst wenn du sie schließt. Dies ist während der Installation einer .IPA-Datei hilfreich."
+            "value" : "Sign läuft weiter, wenn du die App verlässt. Das hilft bei Downloads und beim Installieren."
           }
         },
         "vi" : {
@@ -14733,7 +14540,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Dies wird dich benachrichtigen wenn der download erfolgreich war."
+            "value" : "Du bekommst eine Mitteilung, sobald ein Download fertig ist."
           }
         },
         "vi" : {
@@ -14802,7 +14609,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Dies zeigt dir die logs des signing-prozesses, wenn du mit dem signieren beginnst."
+            "value" : "Zeigt beim Signieren, was gerade passiert."
           }
         },
         "vi" : {
@@ -14848,7 +14655,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Das Umschalten von Show -Sendungen bietet nach dem Exportieren in Ihre Dateien ein Freigabeblatt."
+            "value" : "Nach dem Export öffnet sich das Teilen-Menü."
           }
         },
         "en" : {
@@ -14885,6 +14692,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Việc bật hiển thị bảng sẽ hiện một bảng chia sẻ sau khi xuất tệp của bạn."
+          }
+        }
+      }
+    },
+    "Tools" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Werkzeuge"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tools"
           }
         }
       }
@@ -15189,7 +15013,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Lokales Zertifikat aktualisieren"
+            "value" : "SSL-Zertifikate aktualisieren"
           }
         },
         "en" : {
@@ -15365,7 +15189,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Benutze den zuletzt kopierten Standort"
+            "value" : "Letzten Speicherort verwenden"
           }
         },
         "vi" : {
@@ -15845,7 +15669,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ob die zuletzt kopierte wo eine Datei kopiert oder bewegt wurde erinnern, oder man Signs Dokumenten-Ordner als Standart verwenden soll"
+            "value" : "Merkt sich, wohin zuletzt eine Datei kopiert oder bewegt wurde. Sonst wird der Dokumente-Ordner von Sign vorgeschlagen."
           }
         },
         "vi" : {
@@ -16843,6 +16667,125 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "With it Sign picks the certificate that works on this device."
+          }
+        }
+      }
+    },
+    "No Apps Yet" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Noch keine Apps"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No Apps Yet"
+          }
+        }
+      }
+    },
+    "No Downloaded Apps" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keine heruntergeladenen Apps"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No Downloaded Apps"
+          }
+        }
+      }
+    },
+    "Your library is empty. Where should the first app come from?" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deine Bibliothek ist leer. Woher soll die erste App kommen?"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your library is empty. Where should the first app come from?"
+          }
+        }
+      }
+    },
+    "Where should the next app come from?" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Woher soll die nächste App kommen?"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Where should the next app come from?"
+          }
+        }
+      }
+    },
+    "Download from URL" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Von URL laden"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Download from URL"
+          }
+        }
+      }
+    },
+    "Delete IPA Files After Import" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "IPA-Dateien nach Import löschen"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Delete IPA Files After Import"
+          }
+        }
+      }
+    },
+    "Once an app is in the library, its IPA file is deleted from the Downloads folder. This includes apps from the store." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sobald eine App in der Bibliothek ist, wird ihre IPA-Datei aus dem Ordner „Downloads“ gelöscht. Das gilt auch für Apps aus dem Store."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Once an app is in the library, its IPA file is deleted from the Downloads folder. This includes apps from the store."
           }
         }
       }

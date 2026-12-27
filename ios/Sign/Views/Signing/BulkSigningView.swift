@@ -81,7 +81,7 @@ struct BulkSigningView: View {
 			.bottomBar {
 				if _isDone {
 					Button {
-						Router.shared.tab = .apps
+						Router.shared.showLibrary(.signed)
 						dismiss()
 					} label: {
 						Text(.localized("Show Signed Apps")).fontWeight(.semibold).frame(maxWidth: .infinity)

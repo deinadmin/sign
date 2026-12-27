@@ -62,7 +62,7 @@ struct SyncView: View {
 						Text(verbatim: .localized("Not active yet"))
 					}
 				} label: {
-					Label(mac, systemImage: "desktopcomputer")
+					Label(mac, systemImage: "desktopcomputer").labelStyle(.tile(.gray))
 				}
 				LabeledContent(.localized("Last Sync")) {
 					if _sync.isSyncing {

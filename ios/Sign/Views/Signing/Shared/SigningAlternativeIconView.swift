@@ -9,10 +9,10 @@ import SwiftUI
 import NimbleViews
 
 // MARK: - View
+/// Only offered if there are other icons.
 struct SigningAlternativeIconView: View {
 	@Environment(\.dismiss) var dismiss
 	
-	@State private var _hasLoaded = false
 	@State private var _alternateIcons: [(name: String, path: String)] = []
 	
 	var app: AppInfoPresentable
@@ -31,16 +31,7 @@ struct SigningAlternativeIconView: View {
 				}
 				.disabled(!isModifing)
 			}
-			.overlay {
-				if _hasLoaded, _alternateIcons.isEmpty {
-					EmptyState(
-						title: .localized("No Other Icons"),
-						symbol: "square.grid.2x2",
-						text: .localized("This app comes with a single icon.")
-					)
-				}
-			}
-			.onAppear(perform: _loadAlternateIcons)
+			.onAppear { _alternateIcons = AppIcons.alternates(for: app) }
 			.toolbar {
 				if isModifing {
 					NBToolbarButton(role: .close)
@@ -73,26 +64,5 @@ extension SigningAlternativeIconView {
 			return nil
 		}
 		return UIImage(contentsOfFile: app.appendingPathComponent(path).relativePath)?.resizeToSquare()
-	}
-	
-	private func _loadAlternateIcons() {
-		defer { _hasLoaded = true }
-		guard let appDirectory = Storage.shared.getAppDirectory(for: app) else { return }
-		
-		let infoPlistPath = appDirectory.appendingPathComponent("Info.plist")
-		guard
-			let infoPlist = NSDictionary(contentsOf: infoPlistPath),
-			let iconDict = infoPlist["CFBundleIcons"] as? [String: Any],
-			let alternateIconsDict = iconDict["CFBundleAlternateIcons"] as? [String: [String: Any]]
-		else {
-			return
-		}
-		
-		_alternateIcons = alternateIconsDict.compactMap { (name, details) in
-			if let files = details["CFBundleIconFiles"] as? [String], let path = files.first {
-				return (name, path)
-			}
-			return nil
-		}
 	}
 }

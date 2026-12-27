@@ -115,8 +115,6 @@ struct Options: Codable, Equatable {
 	/// prefix/suffix
 	var prefix: String?
 	var suffix: String?
-	/// Also save app store downloads to the Downloads folder
-	var saveAppStoreDownloadsToDownloadsFolder: Bool
 	/// If tweaks should be injected into all app extensions (PlugIns and Extensions)
 	var injectIntoExtensions: Bool
 	/// Inject path (i.e. `@rpath`)
@@ -158,7 +156,6 @@ struct Options: Codable, Equatable {
         notifications: false,
         prefix: nil,
         suffix: nil,
-        saveAppStoreDownloadsToDownloadsFolder: true,
 		injectIntoExtensions: true,
 		injectPath: .executable_path,
 		injectFolder: .frameworks

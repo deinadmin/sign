@@ -14,7 +14,7 @@ import CoreData
 struct ResetView: View {
 	// MARK: Body
     var body: some View {
-		NBList( ("Reset")) {
+		NBList(.localized("Reset")) {
 			_cache()
 			_coredata()
 			_all()
@@ -35,7 +35,7 @@ struct ResetView: View {
 		action: @escaping () -> Void
 	) {
 		let action = UIAlertAction(
-			title:  ("Proceed"),
+			title: .localized("Proceed"),
 			style: .destructive
 		) { _ in
 			action()
@@ -48,7 +48,7 @@ struct ResetView: View {
 		
 		var msg = ""
 		if !message.isEmpty { msg = message + "\n" }
-		msg.append( ("This action cannot be undone. Would you like to proceed?"))
+		msg.append(.localized("This action cannot be undone. Would you like to proceed?"))
 	
 		UIAlertController.showAlertWithCancel(
 			title: title,
@@ -64,60 +64,25 @@ extension ResetView {
 	@ViewBuilder
 	private func _cache() -> some View {
 		Section {
-			Button("Reset Work Cache", systemImage: "xmark.rectangle.portrait") {
-				Self.resetAlert(title: "Reset Work Cache") {
-					Self.clearWorkCache()
-				}
-			}
-			
-			Button("Reset Network Cache", systemImage: "xmark.rectangle.portrait") {
-				Self.resetAlert(
-					title: "Reset Network Cache",
-					message: _cacheSize()
-				) {
-					Self.clearNetworkCache()
-				}
-			}
+			_row("Reset Work Cache", symbol: "hammer.fill", color: .gray) { Self.clearWorkCache() }
+			_row("Reset Network Cache", symbol: "network", color: .blue, value: _cacheSize()) { Self.clearNetworkCache() }
 		}
 	}
 	
 	@ViewBuilder
 	private func _coredata() -> some View {
 		Section {
-			Button("Reset Sources", systemImage: "xmark.circle") {
-				Self.resetAlert(
-					title: "Reset Sources",
-					message: Storage.shared.countContent(for: AltSource.self)
-				) {
-					Self.resetSources()
-				}
+			_row("Reset Sources", symbol: "bag.fill", color: .cyan, value: Storage.shared.countContent(for: AltSource.self)) {
+				Self.resetSources()
 			}
-			
-			Button("Reset Signed Apps", systemImage: "xmark.circle") {
-				Self.resetAlert(
-					title: "Reset Signed Apps",
-					message: Storage.shared.countContent(for: Signed.self)
-				) {
-					Self.deleteSignedApps()
-				}
+			_row("Reset Signed Apps", symbol: "signature", color: .green, value: Storage.shared.countContent(for: Signed.self)) {
+				Self.deleteSignedApps()
 			}
-			
-			Button("Reset Imported Apps", systemImage: "xmark.circle") {
-				Self.resetAlert(
-					title: "Reset Imported Apps",
-					message: Storage.shared.countContent(for: Imported.self)
-				) {
-					Self.deleteImportedApps()
-				}
+			_row("Reset Imported Apps", symbol: "square.stack.fill", color: .indigo, value: Storage.shared.countContent(for: Imported.self)) {
+				Self.deleteImportedApps()
 			}
-			
-			Button("Reset Certificates", systemImage: "xmark.circle") {
-				Self.resetAlert(
-					title: "Reset Certificates",
-					message: Storage.shared.countContent(for: CertificatePair.self)
-				) {
-					Self.resetCertificates()
-				}
+			_row("Reset Certificates", symbol: "checkmark.seal.fill", color: .orange, value: Storage.shared.countContent(for: CertificatePair.self)) {
+				Self.resetCertificates()
 			}
 		}
 	}
@@ -125,19 +90,37 @@ extension ResetView {
 	@ViewBuilder
 	private func _all() -> some View {
 		Section {
-			Button("Reset Settings", systemImage: "xmark.octagon") {
-				Self.resetAlert(title: "Reset Settings") {
-					Self.resetUserDefaults()
-				}
-			}
-			
-			Button("Reset All", systemImage: "xmark.octagon") {
-				Self.resetAlert(title: "Reset All") {
-					Self.resetAll()
-				}
-			}
+			_row("Reset Settings", symbol: "gearshape.fill", color: .gray) { Self.resetUserDefaults() }
+			_row("Reset All", symbol: "trash.fill", color: .red, titleColor: .red) { Self.resetAll() }
 		}
-		.foregroundStyle(.red)
+	}
+
+	/// Asks before it does anything.
+	private func _row(
+		_ key: String,
+		symbol: String,
+		color: Color,
+		titleColor: Color = .primary,
+		value: String = "",
+		action: @escaping () -> Void
+	) -> some View {
+		Button {
+			Self.resetAlert(title: .localized(key), message: value, action: action)
+		} label: {
+			// Not LabeledContent, because it moves the value below titles with two lines.
+			HStack {
+				Label {
+					Text(verbatim: .localized(key)).foregroundStyle(titleColor)
+				} icon: {
+					Image(systemName: symbol)
+				}
+				.labelStyle(.tile(color))
+				Spacer(minLength: 8)
+				Text(value).monospacedDigit().foregroundStyle(.secondary)
+			}
+			.contentShape(Rectangle())
+		}
+		.tint(.primary)
 	}
 }
 

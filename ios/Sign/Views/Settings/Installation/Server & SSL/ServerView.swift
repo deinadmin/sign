@@ -24,12 +24,14 @@ struct ServerView: View {
 	var body: some View {
 		Group {
 			Section {
-				Picker(.localized("Server Type"), systemImage: "server.rack", selection: $_serverMethod) {
+				Picker(selection: $_serverMethod) {
 					ForEach(_serverMethods.indices, id: \.self) { index in
 						Text(_serverMethods[index]).tag(index)
 					}
+				} label: {
+					Label(.localized("Server Type"), systemImage: "server.rack").labelStyle(.tile(.indigo))
 				}
-				Toggle(.localized("Only use localhost address"), systemImage: "lifepreserver", isOn: $_ipFix)
+				Toggle(isOn: $_ipFix) { Label(.localized("Only use localhost address"), systemImage: "network").labelStyle(.tile(.green)) }
 					.disabled(_serverMethod != 1)
 			}
 			

@@ -41,6 +41,7 @@ struct SigningView: View {
 	@State private var _icon: UIImage?
 	@State private var _accent: Color?
 	@State private var _minimumVersion: String?
+	@State private var _hasAlternateIcons = false
 
 	@State private var _signed: Signed?
 	@State private var _installing: AnyApp?
@@ -210,7 +211,9 @@ extension SigningView {
 		VStack(spacing: 4) {
 			Menu {
 				Group {
-					Button(.localized("Icons in the App"), systemImage: "square.grid.2x2") { _isAltPickerPresenting = true }
+					if _hasAlternateIcons {
+						Button(.localized("Icons in the App"), systemImage: "square.grid.2x2") { _isAltPickerPresenting = true }
+					}
 					Button(.localized("Choose from Files"), systemImage: "folder") { _isFilePickerPresenting = true }
 					Button(.localized("Choose from Photos"), systemImage: "photo") { _isImagePickerPresenting = true }
 					if _icon != nil {
@@ -329,7 +332,7 @@ extension SigningView {
 						Text(.localized("Export IPA")).frame(maxWidth: .infinity)
 					}
 					Button {
-						Router.shared.tab = .apps
+						Router.shared.showLibrary(.signed)
 						dismiss()
 					} label: {
 						Text(.localized("Done")).frame(maxWidth: .infinity)
@@ -353,6 +356,7 @@ extension SigningView {
 		TweakLibrary.shared.reload()
 		_originalIcon = AppIcons.image(for: app)
 		_updateAccent()
+		_hasAlternateIcons = !AppIcons.alternates(for: app).isEmpty
 		_minimumVersion = Storage.shared.getAppDirectory(for: app)
 			.flatMap { NSDictionary(contentsOf: $0.appendingPathComponent("Info.plist")) }?["MinimumOSVersion"] as? String
 		_reset()

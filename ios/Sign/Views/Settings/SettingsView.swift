@@ -10,11 +10,15 @@ import CoreData
 import NimbleViews
 
 // MARK: - View
+/// Laid out like the Settings app: the certificate where the account would be, then groups of rows with colored icons.
 struct SettingsView: View {
 	@AppStorage("sign.selectedCert") private var _selected: Int = 0
 	@AppStorage("sign.installationMethod") private var _installationMethod: Int = 0
+	@AppStorage("sign.userInterfaceStyle") private var _style: Int = UIUserInterfaceStyle.unspecified.rawValue
 	@ObservedObject private var _trust = CertificateTrust.shared
 	@ObservedObject private var _sync = SyncManager.shared
+	@ObservedObject private var _tweaks = TweakLibrary.shared
+	@ObservedObject private var _downloads = DownloadManager.shared
 
 	@FetchRequest(
 		entity: CertificatePair.entity(),
@@ -22,43 +26,64 @@ struct SettingsView: View {
 		animation: .snappy
 	) private var _certificates: FetchedResults<CertificatePair>
 
-	private var _certificateName: String {
-		_certificates.indices.contains(_selected) ? _trust.name(of: _certificates[_selected]) : .localized("None")
+	private var _certificate: CertificatePair? {
+		_certificates.indices.contains(_selected) ? _certificates[_selected] : nil
 	}
 
 	// MARK: Body
 	var body: some View {
 		NavigationStack {
 			Form {
-				NBSection(.localized("Signing")) {
-					_link(.localized("Certificate"), symbol: "checkmark.seal", value: _certificateName) { CertificatesView() }
-					_link(.localized("Signing Options"), symbol: "slider.horizontal.3") { ConfigurationView() }
+				Section {
+					NavigationLink { CertificatesView() } label: { _certificateCard }
+				}
+
+				Section {
+					_link(.localized("Signing Options"), symbol: "slider.horizontal.3", color: .gray) { ConfigurationView() }
 					_link(
 						.localized("Installation"),
-						symbol: "arrow.down.app",
+						symbol: "arrow.down.app.fill",
+						color: .blue,
 						value: _installationMethod == 1 ? .localized("idevice") : .localized("Server")
 					) { InstallationView() }
+					_link(
+						.localized("Sync"),
+						symbol: "arrow.triangle.2.circlepath",
+						color: .green,
+						value: _sync.mac ?? .localized("Off")
+					) { SyncView() }
 				}
 
 				Section {
-					_link(.localized("Sync"), symbol: "arrow.triangle.2.circlepath", value: _sync.mac ?? .localized("Off")) { SyncView() }
-				}
-
-				NBSection(.localized("App")) {
-					_link(.localized("Appearance"), symbol: "paintbrush") { AppearanceView() }
-					_link(.localized("Downloads & Background"), symbol: "arrow.down.circle") { AppFeaturesView() }
-					_link(.localized("Archive & Extraction"), symbol: "archivebox") { ArchiveView() }
-				}
-
-				NBSection(.localized("Data")) {
-					_link(.localized("Logs"), symbol: "text.alignleft") { LogsView(manager: LogsManager.shared) }
-					_folder(.localized("Open Documents"), url: URL.documentsDirectory)
-					_folder(.localized("Open Archives"), url: FileManager.default.archives)
-					_link(.localized("Reset"), symbol: "trash", color: .red) { ResetView() }
+					_link(.localized("Tweaks"), symbol: "puzzlepiece.extension.fill", color: .purple, value: _count(_tweaks.tweaks.count)) {
+						TweaksView()
+					}
+					_link(.localized("Downloads"), symbol: "arrow.down", color: .blue, value: _count(_downloads.downloads.count)) {
+						DownloaderView()
+					}
+					_link(.localized("Files"), symbol: "folder.fill", color: .cyan) { FilesView() }
 				}
 
 				Section {
-					_link(.localized("About"), symbol: "info.circle", value: Bundle.main.version) { AboutView() }
+					_link(
+						.localized("Appearance"),
+						symbol: "paintbrush.fill",
+						color: .indigo,
+						value: _style == UIUserInterfaceStyle.unspecified.rawValue ? "" : UIUserInterfaceStyle(rawValue: _style)?.label ?? ""
+					) { AppearanceView() }
+					_link(.localized("Background & Notifications"), symbol: "bell.badge.fill", color: .red) { AppFeaturesView() }
+					_link(.localized("Archive & Extraction"), symbol: "archivebox.fill", color: .orange) { ArchiveView() }
+				}
+
+				Section {
+					_link(.localized("Logs"), symbol: "text.alignleft", color: .gray) { LogsView(manager: LogsManager.shared) }
+					_folder(.localized("Open Documents"), symbol: "doc.fill", url: URL.documentsDirectory)
+					_folder(.localized("Open Archives"), symbol: "shippingbox.fill", url: FileManager.default.archives)
+				}
+
+				Section {
+					_link(.localized("About"), symbol: "info", color: .gray, value: Bundle.main.version) { AboutView() }
+					_link(.localized("Reset"), symbol: "arrow.counterclockwise", color: .red) { ResetView() }
 				}
 			}
 			.scrollContentBackground(.hidden)
@@ -66,15 +91,48 @@ struct SettingsView: View {
 			.column()
 			.navigationTitle(.localized("Settings"))
 		}
+		.onAppear {
+			_tweaks.reload()
+			if let _certificate { _trust.check(_certificate) }
+		}
 	}
 }
 
 // MARK: - View extension
 extension SettingsView {
+	private var _certificateCard: some View {
+		HStack(spacing: 14) {
+			if let _certificate {
+				let status = _trust.status(of: _certificate)
+				CertificateSeal(status: status, size: 60)
+				VStack(alignment: .leading, spacing: 3) {
+					Text(_trust.name(of: _certificate)).font(.title3.weight(.semibold)).lineLimit(2)
+					CertificateStatusLabel(status: status)
+					if let days = _certificate.daysLeft, !status.isBad {
+						Text(verbatim: .localized("Expires in %@", arguments: _certificate.expiration?.expirationInfo().formatted ?? ""))
+							.font(.subheadline)
+							.foregroundStyle(days < 14 ? .orange : .secondary)
+					}
+				}
+			} else {
+				SymbolTile(symbol: "checkmark.seal.fill", color: .gray, size: 60)
+				VStack(alignment: .leading, spacing: 3) {
+					Text(.localized("Add Certificate")).font(.title3.weight(.semibold))
+					Text(.localized("You need one to sign apps.")).font(.subheadline).foregroundStyle(.secondary)
+				}
+			}
+		}
+		.frame(maxWidth: .infinity, alignment: .leading)
+		.padding(.vertical, 6)
+		.accessibilityElement(children: .combine)
+	}
+
+	private func _count(_ count: Int) -> String { count > 0 ? count.formatted() : "" }
+
 	private func _link<Page: View>(
 		_ title: String,
 		symbol: String,
-		color: Color? = nil,
+		color: Color,
 		value: String = "",
 		@ViewBuilder page: @escaping () -> Page
 	) -> some View {
@@ -82,29 +140,26 @@ extension SettingsView {
 			LabeledContent {
 				Text(value).lineLimit(1)
 			} label: {
-				Label {
-					Text(title)
-				} icon: {
-					Image(systemName: symbol).foregroundStyle(color.map { AnyShapeStyle($0) } ?? AnyShapeStyle(.tint))
-				}
+				Label(title, systemImage: symbol).labelStyle(.tile(color))
 			}
 		}
 	}
 
-	private func _folder(_ title: String, url: URL) -> some View {
+	/// Opens a folder in the Files app.
+	private func _folder(_ title: String, symbol: String, url: URL) -> some View {
 		Button {
 			if let url = url.toSharedDocumentsURL() { UIApplication.open(url) }
 		} label: {
 			HStack {
-				Label {
-					Text(title).foregroundStyle(Color.primary)
-				} icon: {
-					Image(systemName: "folder")
-				}
+				Label(title, systemImage: symbol).labelStyle(.tile(.blue)).foregroundStyle(Color.primary)
 				Spacer()
-				Image(systemName: "arrow.up.forward").font(.footnote.weight(.semibold)).foregroundStyle(Color.secondary.opacity(0.6))
+				Image(systemName: "arrow.up.forward")
+					.font(.footnote.weight(.semibold))
+					.foregroundStyle(.tertiary)
+					.accessibilityHidden(true)
 			}
 			.contentShape(Rectangle())
 		}
+		.tint(.primary)
 	}
 }

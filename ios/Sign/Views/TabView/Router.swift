@@ -6,16 +6,14 @@
 import SwiftUI
 
 enum AppTab: String, Hashable {
-	case sign, apps, store, library, settings
-	/// Only in the sidebar of the iPad. On the iPhone they are part of the library.
+	case library, store, settings
+	/// Only in the sidebar of the iPad. Everywhere they are also part of the settings.
 	case certificates, tweaks, downloads, files
 
 	var title: String {
 		switch self {
-		case .sign: .localized("Sign")
-		case .apps: .localized("Apps")
-		case .store: .localized("Store")
 		case .library: .localized("Library")
+		case .store: .localized("Store")
 		case .settings: .localized("Settings")
 		case .certificates: .localized("Certificates")
 		case .tweaks: .localized("Tweaks")
@@ -26,10 +24,8 @@ enum AppTab: String, Hashable {
 
 	var symbol: String {
 		switch self {
-		case .sign: "signature"
-		case .apps: "square.stack"
+		case .library: "square.stack"
 		case .store: "bag"
-		case .library: "books.vertical"
 		case .settings: "gearshape"
 		case .certificates: "checkmark.seal"
 		case .tweaks: "puzzlepiece.extension"
@@ -39,15 +35,13 @@ enum AppTab: String, Hashable {
 	}
 
 	/// In the tab bar.
-	static let main: [AppTab] = [.sign, .apps, .store]
-	static let inLibrary: [AppTab] = [.certificates, .tweaks, .downloads, .files]
+	static let main: [AppTab] = [.library, .store, .settings]
+	static let inSettings: [AppTab] = [.certificates, .tweaks, .downloads, .files]
 
 	@ViewBuilder
 	var page: some View {
 		switch self {
-		case .sign: HomeView()
-		case .apps: SignedAppsView()
-		case .library: LibraryHubView()
+		case .library: LibraryView()
 		case .settings: SettingsView()
 		case .store: NavigationStack { StoreView() }
 		case .certificates: NavigationStack { CertificatesView() }
@@ -62,9 +56,16 @@ enum AppTab: String, Hashable {
 final class Router: ObservableObject {
 	static let shared = Router()
 
-	@Published var tab: AppTab = .sign
+	@Published var tab: AppTab = .library
+	/// The part of the library that is open.
+	@Published var shelf: Shelf = .downloaded
 	/// An app from the store that is being signed.
 	@Published var signing: AnyApp?
 
 	private init() {}
+
+	func showLibrary(_ shelf: Shelf) {
+		self.shelf = shelf
+		tab = .library
+	}
 }

@@ -84,4 +84,28 @@ enum AppIcons {
 		_images.setObject(image, forKey: key)
 		return image
 	}
+
+	/// The other icons an app comes with, where the image file really exists. The path is relative to the app.
+	static func alternates(for app: AppInfoPresentable) -> [(name: String, path: String)] {
+		guard
+			let folder = Storage.shared.getAppDirectory(for: app),
+			let info = NSDictionary(contentsOf: folder.appendingPathComponent("Info.plist"))
+		else {
+			return []
+		}
+		var icons: [String: String] = [:]
+		for key in ["CFBundleIcons", "CFBundleIcons~ipad"] {
+			let alternates = (info[key] as? [String: Any])?["CFBundleAlternateIcons"] as? [String: Any] ?? [:]
+			for (name, details) in alternates where icons[name] == nil {
+				let files = (details as? [String: Any])?["CFBundleIconFiles"] as? [String] ?? []
+				// The files are listed without the scale, and often without the extension.
+				icons[name] = files.lazy
+					.flatMap { file in ["", "@3x.png", "@2x.png", ".png", "@2x~ipad.png", "~ipad.png"].map { file + $0 } }
+					.first { UIImage(contentsOfFile: folder.appendingPathComponent($0).path) != nil }
+			}
+		}
+		return icons
+			.map { (name: $0.key, path: $0.value) }
+			.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+	}
 }

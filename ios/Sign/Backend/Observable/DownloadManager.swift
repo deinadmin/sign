@@ -227,18 +227,16 @@ extension DownloadManager: URLSessionDownloadDelegate {
 	func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
 		guard let download = getDownloadTask(by: downloadTask) else { return }
 		
-		var downloadDir: URL
-		if !OptionsManager.shared.options.saveAppStoreDownloadsToDownloadsFolder {
-			let tempDirectory = FileManager.default.temporaryDirectory
-			downloadDir = tempDirectory.appendingPathComponent("SignDownloads", isDirectory: true)
-		} else {
-			downloadDir = URL.documentsDirectory.appendingPathComponent("Downloads")
-		}
+		let downloadDir = DownloadsFolder.url
 		
 		do {
 			try FileManager.default.createDirectoryIfNeeded(at: downloadDir)
 			let suggestedFileName = downloadTask.response?.suggestedFilename ?? download.fileName
-			let destinationURL = downloadDir.appendingPathComponent(suggestedFileName)
+			var destinationURL = downloadDir.appendingPathComponent(suggestedFileName)
+			if DownloadsFolder.deletesImported {
+				// It is deleted soon, and must not take the place of a file that was there before.
+				destinationURL = DownloadsFolder.unused(destinationURL)
+			}
 			try FileManager.default.removeFileIfNeeded(at: destinationURL)
 			try FileManager.default.moveItem(at: location, to: destinationURL)
 			self.handlePachageFile(url: destinationURL, dl: download) { err in

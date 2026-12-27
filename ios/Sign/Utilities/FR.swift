@@ -26,6 +26,7 @@ enum FR {
 				try await handler.extract()
 				try await handler.move()
 				try await handler.addToDatabase()
+				DownloadsFolder.removeImported(ipa)
                 
                                 try? await handler.clean()
 				await MainActor.run {

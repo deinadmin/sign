@@ -80,29 +80,27 @@ struct SymbolTile: View {
 	}
 }
 
-/// The big glass tile on start screens.
-struct GlassTile: View {
-	let symbol: String
-	var size: CGFloat = 132
+/// Rows with a colored icon, like in the Settings app.
+struct TileLabelStyle: LabelStyle {
+	@ScaledMetric(relativeTo: .body) private var _size: CGFloat = 30
 
-	private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: size * 0.23, style: .continuous) }
+	let color: Color
 
-	var body: some View {
-		let image = Image(systemName: symbol)
-			.font(.system(size: size * 0.46, weight: .ultraLight))
-			.foregroundStyle(.tint)
-			.frame(width: size, height: size)
-			.contentShape(shape)
-
-		if #available(iOS 26.0, *) {
-			image.glassEffect(.regular.interactive(), in: .capsule)
-		} else {
-			image
-				.background(.regularMaterial, in: shape)
-				.overlay { shape.strokeBorder(.primary.opacity(0.08)) }
-				.shadow(color: .black.opacity(0.08), radius: 14, y: 6)
+	func makeBody(configuration: Configuration) -> some View {
+		HStack(spacing: 14) {
+			configuration.icon
+				.font(.system(size: _size * 0.52, weight: .medium))
+				.foregroundStyle(.white)
+				.frame(width: _size, height: _size)
+				.background(color.gradient, in: RoundedRectangle(cornerRadius: _size * 0.25, style: .continuous))
+				.accessibilityHidden(true)
+			configuration.title
 		}
 	}
+}
+
+extension LabelStyle where Self == TileLabelStyle {
+	static func tile(_ color: Color) -> TileLabelStyle { TileLabelStyle(color: color) }
 }
 
 // MARK: - Empty
@@ -144,6 +142,23 @@ extension EmptyState where Actions == EmptyView {
 	}
 }
 
+/// Puts an empty state in the middle of the page. It can still be scrolled, for large text and small screens,
+/// and so that the title bar behaves the same as above a list.
+struct CenteredPage<Content: View>: View {
+	@ViewBuilder let content: Content
+
+	var body: some View {
+		GeometryReader { page in
+			ScrollView {
+				content
+					// The title takes more space than the tabs below, but the middle is the one of the screen.
+					.padding(.bottom, max(0, page.safeAreaInsets.top - page.safeAreaInsets.bottom))
+					.frame(maxWidth: .infinity, minHeight: page.size.height)
+			}
+		}
+	}
+}
+
 // MARK: - Buttons
 
 extension View {
@@ -159,6 +174,12 @@ extension View {
 	/// The floating capsule at the bottom edge. The lower the opacity, the more of the content behind it is visible.
 	func floatingCapsule(opacity: Double = 0.7) -> some View { modifier(FloatingCapsule(opacity: opacity)) }
 
+	/// Content that floats below the title bar, over the top edge of a scroll view.
+	/// It moves down together with the title when the page is pulled beyond its top.
+	func topBar<Bar: View>(@ViewBuilder _ bar: () -> Bar) -> some View {
+		modifier(TopBar(bar: bar()))
+	}
+
 	/// Content that floats over the bottom edge of a scroll view.
 	@ViewBuilder
 	func bottomBar<Bar: View>(@ViewBuilder _ bar: () -> Bar) -> some View {
@@ -166,6 +187,53 @@ extension View {
 			safeAreaBar(edge: .bottom, spacing: 0, content: bar)
 		} else {
 			safeAreaInset(edge: .bottom, spacing: 0, content: bar)
+		}
+	}
+}
+
+/// Not a `safeAreaBar`: with one, the list stops halfway below the large title when it is flung to the top.
+private struct TopBar<Bar: View>: ViewModifier {
+	/// Only the bar follows it, so that the page is not built again with every frame.
+	private final class Position: ObservableObject {
+		/// How much of the content is below the bar. Negative while the page is pulled beyond its top.
+		@Published var overlap: CGFloat = 0
+	}
+
+	private struct Following: View {
+		@ObservedObject var position: Position
+		let bar: Bar
+
+		var body: some View {
+			bar
+				.frame(maxWidth: .infinity)
+				.offset(y: max(0, -position.overlap))
+				.background {
+					// Also behind the title, so that there is no edge between them.
+					Rectangle()
+						.fill(.bar)
+						.ignoresSafeArea(edges: [.top, .horizontal])
+						.opacity(min(1, max(0, position.overlap / 12)))
+				}
+		}
+	}
+
+	let bar: Bar
+	@State private var _position = Position()
+
+	func body(content: Content) -> some View {
+		if #available(iOS 18.0, *) {
+			content
+				.safeAreaInset(edge: .top, spacing: 0) { Following(position: _position, bar: bar) }
+				.onScrollGeometryChange(for: CGFloat.self) { page in
+					// Further down nothing changes anymore.
+					min(12, page.contentOffset.y + page.contentInsets.top)
+				} action: { _, overlap in
+					_position.overlap = overlap
+				}
+		} else {
+			content.safeAreaInset(edge: .top, spacing: 0) {
+				bar.frame(maxWidth: .infinity).background(.bar)
+			}
 		}
 	}
 }
@@ -390,13 +458,27 @@ extension View {
 
 private struct Column: ViewModifier {
 	let width: CGFloat
-	@State private var _margin: CGFloat = 0
+	@State private var _space = Space()
+
+	private struct Space: Equatable {
+		var margin: CGFloat = 0
+		/// The sidebar of the iPad covers a part of the list.
+		var leading: CGFloat = 0
+		var trailing: CGFloat = 0
+	}
 
 	func body(content: Content) -> some View {
 		if #available(iOS 18.0, *) {
 			content
-				.contentMargins(.horizontal, _margin > 24 ? _margin : nil, for: .scrollContent)
-				.onGeometryChange(for: CGFloat.self) { max(0, ($0.size.width - width) / 2) } action: { _margin = $0 }
+				.contentMargins(.leading, _space.margin > 24 ? _space.margin + _space.leading : nil, for: .scrollContent)
+				.contentMargins(.trailing, _space.margin > 24 ? _space.margin + _space.trailing : nil, for: .scrollContent)
+				.onGeometryChange(for: Space.self) { page in
+					Space(
+						margin: max(0, (page.size.width - width) / 2),
+						leading: page.safeAreaInsets.leading,
+						trailing: page.safeAreaInsets.trailing
+					)
+				} action: { _space = $0 }
 		} else {
 			content
 		}

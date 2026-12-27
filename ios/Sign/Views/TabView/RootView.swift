@@ -22,7 +22,7 @@ struct RootView: View {
 			SidebarTabs(tab: $_router.tab)
 		} else {
 			TabView(selection: $_router.tab) {
-				ForEach(AppTab.main + [.library, .settings], id: \.self) { tab in
+				ForEach(AppTab.main, id: \.self) { tab in
 					tab.page
 						.activityBar()
 						.tabItem { Label(tab.title, systemImage: tab.symbol) }
@@ -41,7 +41,7 @@ private struct SidebarTabs: View {
 	@AppStorage("sign.sidebar") private var _customization = TabViewCustomization()
 	@StateObject private var _sources = SourcesViewModel.shared
 	@State private var _isAddingPresenting = false
-	@State private var _selection: Selection = .page(.sign)
+	@State private var _selection: Selection = .page(.library)
 
 	@Binding var tab: AppTab
 
@@ -58,12 +58,11 @@ private struct SidebarTabs: View {
 
 	private var _isCompact: Bool { horizontalSizeClass == .compact }
 
-	/// The library is one tab on the iPhone and a section in the sidebar of the iPad.
+	/// Certificates, tweaks and files are in the settings, and on the iPad also in the sidebar.
 	/// Never returns a tab that is hidden in the current layout, because UIKit crashes when it has to select one.
 	private var _visibleSelection: Selection {
 		switch _selection {
-		case .page(let page) where _isCompact && AppTab.inLibrary.contains(page): .page(.library)
-		case .page(.library) where !_isCompact: .page(.certificates)
+		case .page(let page) where _isCompact && AppTab.inSettings.contains(page): .page(.settings)
 		case .source where _isCompact: .page(.store)
 		default: _selection
 		}
@@ -79,26 +78,15 @@ private struct SidebarTabs: View {
 				.customizationBehavior(.disabled, for: .sidebar, .tabBar)
 			}
 
-			Tab(AppTab.library.title, systemImage: AppTab.library.symbol, value: Selection.page(.library)) {
-				AppTab.library.page.activityBar()
-			}
-			.hidden(!_isCompact)
-
-			Tab(AppTab.settings.title, systemImage: AppTab.settings.symbol, value: Selection.page(.settings)) {
-				AppTab.settings.page.activityBar()
-			}
-			.customizationID(AppTab.settings.rawValue)
-			.customizationBehavior(.disabled, for: .sidebar, .tabBar)
-
-			TabSection(AppTab.library.title) {
-				ForEach(AppTab.inLibrary, id: \.self) { tab in
+			TabSection(String.localized("Tools")) {
+				ForEach(AppTab.inSettings, id: \.self) { tab in
 					Tab(tab.title, systemImage: tab.symbol, value: Selection.page(tab)) {
 						tab.page.activityBar()
 					}
 					.customizationID(tab.rawValue)
 				}
 			}
-			.customizationID("section.library")
+			.customizationID("section.tools")
 			.defaultVisibility(.hidden, for: .tabBar)
 			.hidden(_isCompact)
 

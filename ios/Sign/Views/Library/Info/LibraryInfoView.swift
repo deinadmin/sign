@@ -14,6 +14,9 @@ struct LibraryInfoView: View {
 	@Environment(\.dismiss) private var dismiss
 	var app: AppInfoPresentable
 	
+	@State private var _isInstalling = false
+	@State private var _hasAlternateIcons = false
+	
 	// MARK: Body
     var body: some View {
 		NBNavigationView("", displayMode: .inline) {
@@ -29,6 +32,10 @@ struct LibraryInfoView: View {
 						Text([app.isSigned ? .localized("Signed") : .localized("Imported"), app.date?.relativeText ?? ""].dotted)
 							.font(.callout)
 							.foregroundStyle(Color.secondary)
+						if app.isSigned {
+							InstallButton(name: app.name ?? "") { _isInstalling = true }
+								.padding(.top, 16)
+						}
 					}
 					.textCase(nil)
 					.frame(maxWidth: .infinity, alignment: .center)
@@ -50,6 +57,8 @@ struct LibraryInfoView: View {
 			.scrollContentBackground(.hidden)
 			.column(640)
 			.background { Ambience(image: AppIcons.image(for: app)) }
+			.onAppear { _hasAlternateIcons = !AppIcons.alternates(for: app).isEmpty }
+			.sheet(isPresented: $_isInstalling) { InstallPreviewView(app: app) }
 			.toolbar {
 				BarItem(placement: .cancellationAction) {
 					Button(.localized("Close"), systemImage: "xmark") { dismiss() }
@@ -94,8 +103,10 @@ extension LibraryInfoView {
 	@ViewBuilder
 	private func _bundleSection(for app: AppInfoPresentable) -> some View {
 		NBSection(.localized("Bundle")) {
-			NavigationLink(.localized("Alternative Icons")) {
-				SigningAlternativeIconView(app: app, appIcon: .constant(nil), isModifing: .constant(false))
+			if _hasAlternateIcons {
+				NavigationLink(.localized("Alternative Icons")) {
+					SigningAlternativeIconView(app: app, appIcon: .constant(nil), isModifing: .constant(false))
+				}
 			}
 			NavigationLink(.localized("Frameworks & PlugIns")) {
 				SigningFrameworksView(app: app, options: .constant(nil))
@@ -117,5 +128,27 @@ extension LibraryInfoView {
 		LabeledContent(title) {
 			Text(desc).textSelection(.enabled)
 		}
+	}
+}
+
+/// Looks like the button that gets an app on its page in the store.
+private struct InstallButton: View {
+	@Environment(\.accent) private var accent
+	let name: String
+	let action: () -> Void
+	
+	var body: some View {
+		Button(action: action) {
+			Text(.localized("Install"))
+				.font(.body.weight(.semibold))
+				.foregroundStyle(.white)
+				.fixedSize()
+				.padding(.horizontal, 14)
+				.frame(minWidth: 180, minHeight: 50)
+				.contentShape(Capsule())
+				.glassCapsule(tint: accent)
+		}
+		.buttonStyle(StillButtonStyle())
+		.accessibilityLabel(Text(verbatim: .localized("Install %@", arguments: name)))
 	}
 }

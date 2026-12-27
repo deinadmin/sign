@@ -24,7 +24,8 @@ Eine veränderte Version von [Ksign](https://github.com/Nyasami/Ksign) von Nyasa
 
 Aufbau und Aussehen folgen der Mac-App. Die gemeinsamen Bausteine liegen in `Sign/Views/Design/`.
 
-- Fünf Bereiche: **Signieren** (importierte Apps), **Apps** (signierte Apps), **Store** (alle Quellen), **Bibliothek** (Zertifikate, Tweaks, Downloads, Dateien) und **Einstellungen**. Auf dem iPad stehen Bibliothek und Quellen in der Seitenleiste.
+- Drei Bereiche: **Bibliothek**, **Store** (alle Quellen) und **Einstellungen**. In der Bibliothek wechselt ein Schalter aus Liquid Glass zwischen heruntergeladenen und signierten Apps.
+- Zertifikate, Tweaks, Downloads und Dateien stehen in den Einstellungen, die wie die Einstellungen-App von iOS aufgebaut sind. Auf dem iPad gibt es sie zusätzlich in der Seitenleiste, zusammen mit den Quellen.
 - Signieren ist eine Seite in der Farbe des App-Icons: bearbeiten, signieren, installieren. Die Leiste mit Zertifikat und Knopf bleibt immer sichtbar.
 - Beim Installieren erscheint nur die Frage von iOS, ohne Browser. Lässt iOS das mit dem verwendeten Zertifikat nicht zu, öffnet sich wie früher eine Safari-Seite.
 - Mehrere Apps werden nacheinander signiert, mit einem Status pro App.
@@ -32,7 +33,7 @@ Aufbau und Aussehen folgen der Mac-App. Die gemeinsamen Bausteine liegen in `Sig
 - Neue Texte gibt es auf Deutsch und Englisch. Andere Sprachen zeigen sie auf Englisch.
 
 - Aktionen für einen Eintrag liegen im Kontextmenü (gedrückt halten), es gibt keine Knöpfe mit drei Punkten.
-- Die Dateien-App und **Bibliothek → Dateien** zeigen IPA-Dateien als normales iOS-Dokument mit dem Icon der enthaltenen App. Das macht die Quick-Look-Erweiterung `Thumbnail`. Sie benutzt den Code der Mac-App in `../mac/Thumbnail/`, ihre `Info.plist` liegt in `Thumbnail/`. Wird Sign ohne App-Erweiterungen signiert, bleibt das Sign-Icon auf dem Dokument.
+- Die Dateien-App und **Einstellungen → Dateien** zeigen IPA-Dateien als normales iOS-Dokument mit dem Icon der enthaltenen App. Das macht die Quick-Look-Erweiterung `Thumbnail`. Sie benutzt den Code der Mac-App in `../mac/Thumbnail/`, ihre `Info.plist` liegt in `Thumbnail/`. Wird Sign ohne App-Erweiterungen signiert, bleibt das Sign-Icon auf dem Dokument.
 - Der Store merkt sich, welche Version einer App schon geladen ist, und zeigt dann **Signieren** statt **Laden**. Die Herkunft steht in `Imported.source`.
 
 ### Kopplung mit dem Mac

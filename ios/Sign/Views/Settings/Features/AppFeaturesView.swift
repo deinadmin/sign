@@ -13,37 +13,33 @@ struct AppFeaturesView: View {
     @StateObject private var _optionsManager = OptionsManager.shared
     
     var body: some View {
-        NBList(.localized("Downloads & Background")) {
+        NBList(.localized("Background & Notifications")) {
             Section {
                 Toggle(isOn: $_optionsManager.options.backgroundAudio) {
-                    Label(.localized("Keep app running in background"), systemImage: "arrow.trianglehead.2.clockwise")
+                    Label(.localized("Keep app running in background"), systemImage: "play.circle.fill")
+                        .labelStyle(.tile(.green))
                 }
             } footer: {
                 Text(.localized("This will keep the app running even when you close it, helpful with download or installing ipa."))
             }
             Section {
                 Toggle(isOn: $_optionsManager.options.signingLogs) {
-                    Label(.localized("Show logs when signing"), systemImage: "terminal")
+                    Label(.localized("Show logs when signing"), systemImage: "terminal.fill")
+                        .labelStyle(.tile(.gray))
                 }
             } footer: {
                 Text(.localized("This will show the logs of the signing process when you start signing."))
             }
             Section {
                 Toggle(isOn: $_optionsManager.options.notifications) {
-                    Label(.localized("Notify when download is completed"), systemImage: "bell")
+                    Label(.localized("Notify when download is completed"), systemImage: "bell.badge.fill")
+                        .labelStyle(.tile(.red))
                 }
                 .onChange(of: _optionsManager.options.notifications) { enabled in
                     _notificationsAuthorization(enabled)
                 }
             } footer: {
                 Text(.localized("This will notify you when the download is completed."))
-            }
-            Section {
-                Toggle(isOn: $_optionsManager.options.saveAppStoreDownloadsToDownloadsFolder) {
-                    Label(.localized("Keep downloaded IPA files"), systemImage: "square.and.arrow.down.fill")
-                }
-            } footer: {
-                Text(.localized("IPA files from the store stay in the Downloads folder. Turn this off to save space."))
             }
         }
         .onChange(of: _optionsManager.options) { _ in
