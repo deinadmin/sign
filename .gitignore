@@ -1,0 +1,15 @@
+# Private keys, profiles and personal data never belong in git
+*.p12
+*.pfx
+*.mobileprovision
+certificate_info.txt
+files_*/
+/certs/
+/tweaks/
+/signed/
+/state.json
+*.ipa
+__pycache__/
+.DS_Store
+/mac/build/
+/mac/Sign.xcodeproj/
