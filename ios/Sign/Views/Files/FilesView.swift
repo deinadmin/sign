@@ -56,23 +56,9 @@ struct FilesView: View {
     }
     
     var body: some View {
-        Group {
-            if isRootView {
-                NavigationStack {
-                    filesBrowserContent
-                }
-                .accentColor(.accentColor)
-            } else {
-                filesBrowserContent
-            }
-        }
+        filesBrowserContent
         .onAppear {
             setupView()
-        }
-        .onDisappear {
-            if !isRootView {
-                NotificationCenter.default.removeObserver(self)
-            }
         }
     }
     
@@ -82,7 +68,7 @@ struct FilesView: View {
         ZStack {
             contentView
                 .navigationTitle(navigationTitle)
-                .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .always))
+                .searchable(text: $searchText)
                 .refreshable {
                     if isRootView {
                         await withCheckedContinuation { continuation in
@@ -93,29 +79,7 @@ struct FilesView: View {
                         }
                     }
                 }
-                .toolbar {
-                    ToolbarItemGroup(placement: .navigationBarTrailing) {
-                        addButton
-                        editButton
-                    }
-                    NBToolbarMenu(
-                        systemImage: "line.3.horizontal.decrease",
-                        style: .icon,
-                        placement: .topBarTrailing
-                    ) {
-                        _sortActions()
-                    }
-                    if viewModel.isEditMode == .active {
-                        ToolbarItem(placement: .topBarLeading) {
-                            HStack(spacing: 12) {
-                                selectAllButton
-                                moveButton
-                                shareButton
-                                deleteButton
-                            }
-                        }
-                    }
-                }
+                .toolbar { _toolbar }
             
         }
         .sheet(isPresented: $viewModel.showingImporter) {
@@ -197,7 +161,10 @@ struct FilesView: View {
                 .compatMatchedTransitionSource(id: file.url.absoluteString, ns: _namespace)
             }
         }
-        .listStyle(.plain)
+        .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .background(Color(uiColor: .systemGroupedBackground))
+        .column()
         .environment(\.editMode, $viewModel.isEditMode)
         .navigationDestination(isPresented: Binding(
             get: { navigateToDirectoryURL != nil },
@@ -209,18 +176,18 @@ struct FilesView: View {
         }
         .overlay {
             if filteredFiles.isEmpty {
-                if #available(iOS 17, *) {
-                    ContentUnavailableView {
-                        Label(.localized("No Files"), systemImage: "folder.fill.badge.questionmark")
-                    } description: {
-                        Text(.localized("Get started by importing your first file."))
-                    } actions: {
-                        Button {
-                            viewModel.showingImporter = true
-                        } label: {
-                            Text("Import Files").bg()
-                        }
+                if searchText.isEmpty {
+                    EmptyState(
+                        title: .localized("No Files"),
+                        symbol: "folder",
+                        text: .localized("Import files, or find the files of your apps here.")
+                    ) {
+                        Button(.localized("Import Files…")) { viewModel.showingImporter = true }
+                            .prominent()
+                            .controlSize(.large)
                     }
+                } else {
+                    EmptyState(title: .localized("No Results"), symbol: "magnifyingglass", text: searchText)
                 }
             }
         }
@@ -232,7 +199,7 @@ struct FilesView: View {
         if let directoryURL = directoryURL {
             return directoryURL.lastPathComponent
         } else {
-            return viewModel.currentDirectory.lastPathComponent
+            return .localized("Files")
         }
     }
     
@@ -247,12 +214,47 @@ struct FilesView: View {
     
     // MARK: - Toolbar Items
     
+    @ToolbarContentBuilder
+    private var _toolbar: some ToolbarContent {
+        if viewModel.isEditMode == .active {
+            BarItemGroup(placement: .topBarLeading) {
+                selectAllButton
+                moveButton
+                shareButton
+                deleteButton
+            }
+            BarItem(placement: .topBarTrailing) {
+                Button(.localized("Done")) {
+                    withAnimation {
+                        viewModel.isEditMode = .inactive
+                        viewModel.selectedItems.removeAll()
+                    }
+                }
+                .fontWeight(.semibold)
+            }
+        } else {
+            BarItem(placement: .topBarTrailing) { addButton }
+            BarItem(placement: .topBarTrailing) {
+                Menu {
+                    _sortActions()
+                } label: {
+                    Label(.localized("Sort by"), systemImage: "arrow.up.arrow.down")
+                }
+            }
+            BarItem(placement: .topBarTrailing) {
+                Button(.localized("Select"), systemImage: "checkmark.circle") {
+                    withAnimation { viewModel.isEditMode = .active }
+                }
+            }
+        }
+    }
+    
     private var addButton: some View {
         Menu {
             Button {
                 viewModel.showingImporter = true
             } label: {
-                Label(String(localized: "Import Files"), systemImage: "doc.badge.plus")
+                Label(.localized("Import Files"), systemImage: "doc.badge.plus")
             }
             Button {
                 UIAlertController.showAlertWithTextBox(
@@ -266,7 +268,7 @@ struct FilesView: View {
                     }
                 )
             } label: {
-                Label(String(localized: "New Folder"), systemImage: "folder.badge.plus")
+                Label(.localized("New Folder"), systemImage: "folder.badge.plus")
             }
             Button {
                 UIAlertController.showAlertWithTextBox(
@@ -281,26 +283,10 @@ struct FilesView: View {
                     }
                 )
             } label: {
-                Label(String(localized: "New Text File"), systemImage: "doc.badge.plus")
+                Label(.localized("New Text File"), systemImage: "doc.badge.plus")
             }
         } label: {
-            Image(systemName: "plus")
-        }
-        .menuStyle(BorderlessButtonMenuStyle())
-        .menuIndicator(.hidden)
-        .buttonStyle(.plain)
-    }
-    
-    private var editButton: some View {
-        Button {
-            withAnimation(.spring(response: 0.35, dampingFraction: 0.9)) {
-                viewModel.isEditMode = viewModel.isEditMode == .active ? .inactive : .active
-                if viewModel.isEditMode == .inactive {
-                    viewModel.selectedItems.removeAll()
-                }
-            }
-        } label: {
-            Text(viewModel.isEditMode == .active ? String(localized: "Done") : String(localized: "Edit"))
+            Label(.localized("Add"), systemImage: "plus")
         }
     }
     
@@ -314,7 +300,7 @@ struct FilesView: View {
                 viewModel.selectedItems.removeAll()
             }
         } label: {
-            Image(systemName: viewModel.selectedItems.isEmpty ? "checklist.checked" : "checklist.unchecked")
+            Label(viewModel.selectedItems.isEmpty ? .localized("Select All") : .localized("Deselect All"), systemImage: viewModel.selectedItems.isEmpty ? "checklist.checked" : "checklist.unchecked")
         }
     }
     
@@ -322,7 +308,7 @@ struct FilesView: View {
         Button {
             viewModel.showDirectoryPicker = true
         } label: {
-            Label(String(localized: "Move"), systemImage: "folder")
+            Label(.localized("Move"), systemImage: "folder")
         }
         .disabled(viewModel.selectedItems.isEmpty)
     }
@@ -335,18 +321,15 @@ struct FilesView: View {
                 UIActivityViewController.show(activityItems: shareItems)
             }
         } label: {
-            Image(systemName: "square.and.arrow.up")
+            Label(.localized("Share"), systemImage: "square.and.arrow.up")
         }
         .disabled(viewModel.selectedItems.isEmpty)
     }
     
     private var deleteButton: some View {
-        Button(role: .destructive) {
+        DeleteButton {
             viewModel.deleteSelectedItems()
-        } label: {
-            Image(systemName: "trash")
         }
-        .tint(.red)
         .disabled(viewModel.selectedItems.isEmpty)
     }
     
@@ -442,7 +425,7 @@ struct FilesView: View {
 
     @ViewBuilder
     private func _sortActions() -> some View {
-        Section(.localized("Filter by")) {
+        Section(.localized("Sort by")) {
             ForEach(FilesViewModel.SortOption.allCases, id: \.displayName) { opt in
                 _sortButton(for: opt)
             }

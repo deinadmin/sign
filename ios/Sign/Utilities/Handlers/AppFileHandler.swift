@@ -148,6 +148,7 @@ final class AppFileHandler: NSObject, @unchecked Sendable {
 		
 		Storage.shared.addImported(
 			uuid: _uuid,
+			source: _download?.origin,
 			appName: bundle?.name,
 			appIdentifier: bundle?.bundleIdentifier,
 			appVersion: bundle?.version,

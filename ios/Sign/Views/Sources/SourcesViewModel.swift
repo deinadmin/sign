@@ -18,25 +18,23 @@ final class SourcesViewModel: ObservableObject {
 	
 	private let _dataService = NBFetchService()
 	
-	var isFinished = true
-	@Published var sources: [AltSource: ASRepository] = [:]
+	@Published private(set) var isFinished = true
+	@Published private(set) var sources: [AltSource: ASRepository] = [:]
 	
-	func fetchSources(_ sources: FetchedResults<AltSource>, refresh: Bool = false, batchSize: Int = 4) async {
-		guard isFinished else { return }
-		
-		// check if sources to be fetched are the same as before, if yes, return
-		// also skip check if refresh is true
-		if !refresh, sources.allSatisfy({ self.sources[$0] != nil }) { return }
-		
-		// isfinished is used to prevent multiple fetches at the same time
-		isFinished = false
-		defer { isFinished = true }
-		
-		await MainActor.run {
-			self.sources = [:]
+	/// Loads the sources that are not loaded yet, or all of them again.
+	@MainActor
+	func fetchSources(_ sources: [AltSource], refresh: Bool = false, batchSize: Int = 4) async {
+		// Only one at a time. Sources that were added in the meantime are loaded afterwards.
+		while !isFinished {
+			try? await Task.sleep(nanoseconds: 200_000_000)
+			if Task.isCancelled { return }
 		}
 		
-		let sourcesArray = Array(sources)
+		let sourcesArray = refresh ? sources : sources.filter { self.sources[$0] == nil }
+		guard !sourcesArray.isEmpty else { return }
+		
+		isFinished = false
+		defer { isFinished = true }
 		
 		for startIndex in stride(from: 0, to: sourcesArray.count, by: batchSize) {
 			let endIndex = min(startIndex + batchSize, sourcesArray.count)
@@ -71,11 +69,7 @@ final class SourcesViewModel: ObservableObject {
 				return results
 			}
 			
-			await MainActor.run {
-				for (source, repo) in batchResults {
-					self.sources[source] = repo
-				}
-			}
+			self.sources.merge(batchResults) { $1 }
 		}
 	}
 }

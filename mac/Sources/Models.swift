@@ -6,6 +6,8 @@ struct AppInfo: Decodable, Identifiable, Equatable {
     let hasWatch, encrypted: Bool
     let icon: Data?
     var date: Double?
+    /// Only for signed apps: false if it was saved without a certificate.
+    var installable: Bool?
 
     var id: String { path }
     var image: NSImage? { icon.flatMap(NSImage.init(data:)) }
@@ -19,13 +21,17 @@ struct Installable: Decodable {
     let icon: Data?
     let warnings, devices: [String]
     let allDevices: Bool
+    /// False if it was saved without a certificate.
+    let installable: Bool
+    let note: String?
+    let originalRemoved: Bool
 
     var image: NSImage? { icon.flatMap(NSImage.init(data:)) }
     func allows(_ device: Device) -> Bool { allDevices || devices.contains(device.id) }
 }
 
 struct Device: Decodable, Identifiable, Equatable {
-    let id, name, model, os, link: String
+    let id, name, model, type, os, link: String
     let online: Bool
 
     var symbol: String { model.hasPrefix("iPad") ? "ipad" : "iphone" }
@@ -42,7 +48,14 @@ struct Identity: Decodable, Identifiable, Equatable {
     let problem: String?
     let allDevices: Bool
     let devices: [String]
+    /// Apple checks the bundle IDs of apps signed with it.
+    let ppq: Bool
 
+    /// The bundle ID it is for, if it is only for one app: "TEAM.com.example" -> "com.example"
+    var bundleID: String? {
+        guard !appID.contains("*"), let dot = appID.firstIndex(of: ".") else { return nil }
+        return String(appID[appID.index(after: dot)...])
+    }
     /// "Apple Distribution: Jane Doe (TEAM)" -> "Jane Doe"
     var owner: String {
         let tail = name.components(separatedBy: ": ").dropFirst().joined(separator: ": ")
@@ -80,6 +93,8 @@ struct LinkState: Decodable, Equatable {
     let url, error, activity: String?
     let progress: Double
     let code: [String]?
+    /// Why the pairing page cannot install Sign.
+    var note: String?
 }
 
 struct InstallState: Decodable, Equatable {
@@ -89,24 +104,64 @@ struct InstallState: Decodable, Equatable {
 
 /// Everything the user can change before signing.
 struct Draft {
-    let app: AppInfo
-    var name, bundleID, version, build, minOS: String
-    var icon: URL?
-    var tweaks: Set<String> = []
-    var anyDevice = true
-    var noExtensions = false, noWatch = false, fileSharing = false, promotion = false
+    enum Icon: Equatable {
+        case file(URL)
+        case inApp(Contents.Icon)
 
-    init(_ app: AppInfo) {
-        self.app = app
-        (name, bundleID, version, build, minOS) = (app.name, app.bundleID, app.version, app.build, app.minOS)
+        var id: String {
+            switch self {
+            case .file(let url): url.path
+            case .inApp(let icon): icon.id
+            }
+        }
+        var image: NSImage? {
+            switch self {
+            case .file(let url): NSImage(contentsOf: url)
+            case .inApp(let icon): icon.image
+            }
+        }
     }
 
-    var image: NSImage? { icon.flatMap { NSImage(contentsOf: $0) } ?? app.image }
+    let app: AppInfo
+    var name, bundleID, version, build, minOS: String
+    var icon: Icon?
+    var tweaks: Set<String> = []
+    var options: SigningOptions
+    var noExtensions = false
+    var entitlements: URL?
+    /// Load commands, and paths inside the app.
+    var removedDylibs: Set<String> = [], removedFiles: Set<String> = []
+    /// The bundle ID Sign filled in. It may be replaced as long as nobody changed it.
+    private var suggestedID: String
 
-    var options: [String: Any] {
-        ["name": name, "bundle_id": bundleID, "version": version, "build": build, "min_ios": minOS,
-         "icon": icon?.path ?? NSNull(), "tweaks": tweaks.sorted(), "any_device": anyDevice,
-         "no_extensions": noExtensions, "no_watch": noWatch, "file_sharing": fileSharing, "promotion": promotion]
+    init(_ app: AppInfo, _ defaults: SigningDefaults) {
+        self.app = app
+        (name, bundleID, version, build, minOS) = (defaults.name(for: app), app.bundleID, app.version, app.build, app.minOS)
+        (options, suggestedID) = (defaults.options, app.bundleID)
+    }
+
+    mutating func suggestBundleID(_ defaults: SigningDefaults, _ identity: Identity?) {
+        guard bundleID == suggestedID else { return }
+        suggestedID = defaults.bundleID(for: app, signedBy: options.needsCertificate ? identity : nil)
+        bundleID = suggestedID
+    }
+
+    var image: NSImage? { icon?.image ?? app.image }
+    var removals: Int { removedDylibs.count + removedFiles.count }
+
+    /// For `ipa.Options` in Python.
+    var parameters: [String: Any] {
+        var all: [String: Any] = [
+            "name": name, "bundle_id": bundleID, "version": version, "build": build, "min_ios": minOS, "tweaks": tweaks.sorted(),
+            "no_extensions": noExtensions, "remove_dylibs": removedDylibs.sorted(), "remove_files": removedFiles.sorted(),
+        ]
+        switch icon {
+        case .file(let url): all["icon"] = url.path
+        case .inApp(let icon): all["icon_file"] = icon.file
+        case nil: break
+        }
+        if let entitlements { all["entitlements"] = entitlements.path }
+        return all.merging(options.parameters) { $1 }
     }
 
     /// Mirrors `check_field` in core.py, so mistakes show up while typing.

@@ -17,14 +17,15 @@ struct SourcesCellView: View {
 	var body: some View {
 		FRIconCellView(
 			title: source.name ?? .localized("Unknown"),
-			subtitle: source.sourceURL?.absoluteString ?? "",
+			subtitle: source.sourceURL?.host ?? "",
 			iconUrl: source.iconURL
 		)
+		.padding(.vertical, 4)
 		.swipeActions {
 			_actions(for: source)
 			_contextActions(for: source)
 		}
-		.contextMenu {
+		.actionMenu {
 			_contextActions(for: source)
 			Divider()
 			_actions(for: source)
@@ -36,14 +37,14 @@ struct SourcesCellView: View {
 extension SourcesCellView {
 	@ViewBuilder
 	private func _actions(for source: AltSource) -> some View {
-		Button(.localized("Delete"), systemImage: "trash", role: .destructive) {
+		DeleteButton {
 			Storage.shared.deleteSource(for: source)
 		}
 	}
 	
 	@ViewBuilder
 	private func _contextActions(for source: AltSource) -> some View {
-		Button(.localized("Copy"), systemImage: "doc.on.clipboard") {
+		Button(.localized("Copy Link"), systemImage: "doc.on.clipboard") {
 			UIPasteboard.general.string = source.sourceURL?.absoluteString
 		}
 	}

@@ -94,10 +94,19 @@ private struct Editor: View {
     @Environment(\.accent) private var accent
     @Environment(Store.self) private var store
     @AppStorage("showMore") private var showMore = false
+    @State private var showsOptions = false
+    @State private var showsContents = false
 
     var body: some View {
         if let draft = store.draft {
-            form(Binding(get: { store.draft ?? draft }, set: { store.draft = $0 }))
+            let binding = Binding(get: { store.draft ?? draft }, set: { store.draft = $0 })
+            form(binding)
+                .sheet(isPresented: $showsOptions) { OptionsSheet(draft: binding) }
+                .sheet(isPresented: $showsContents) {
+                    if let contents = store.contents { ContentsSheet(draft: binding, contents: contents) }
+                }
+                .onChange(of: store.identity?.id) { store.suggestBundleID() }
+                .onChange(of: draft.options.signature) { store.suggestBundleID() }
         }
     }
 
@@ -106,6 +115,11 @@ private struct Editor: View {
             Section {
                 TextField("Name", text: draft.name)
                 TextField("Bundle ID", text: draft.bundleID)
+                if draft.wrappedValue.options.needsCertificate, let id = store.identity?.bundleID, id != draft.wrappedValue.bundleID {
+                    Button("Use the Certificate's App ID") { draft.wrappedValue.bundleID = id }
+                        .buttonStyle(.borderless)
+                        .help("With \(id), the app can use features like push notifications.")
+                }
                 TextField("Version", text: draft.version)
                 if showMore {
                     TextField("Build", text: draft.build)
@@ -134,13 +148,20 @@ private struct Editor: View {
                     .buttonStyle(.borderless)
             }
             Section("Options") {
-                Toggle("Install on any device model", isOn: draft.anyDevice)
+                Toggle("Install on any device model", isOn: draft.options.anyDevice)
                 if draft.wrappedValue.app.extensions > 0 {
                     Toggle("Remove app extensions (\(draft.wrappedValue.app.extensions))", isOn: draft.noExtensions)
                 }
-                if draft.wrappedValue.app.hasWatch { Toggle("Remove watch app", isOn: draft.noWatch) }
-                Toggle("Show documents in the Files app", isOn: draft.fileSharing)
-                Toggle("Allow 120 Hz", isOn: draft.promotion)
+                if draft.wrappedValue.app.hasWatch { Toggle("Remove watch app", isOn: draft.options.noWatch) }
+                Toggle("Show documents in the Files app", isOn: draft.options.fileSharing)
+                Toggle("Allow 120 Hz", isOn: draft.options.promotion)
+                LabeledContent("More options") { Button("All Options…") { showsOptions = true } }
+                LabeledContent("Dylibs, frameworks and extensions") {
+                    HStack {
+                        if draft.wrappedValue.removals > 0 { Text("\(draft.wrappedValue.removals) removed") }
+                        Button("Contents…") { showsContents = true }.disabled(store.contents == nil)
+                    }
+                }
             }
         }
         .column(640)
@@ -149,19 +170,14 @@ private struct Editor: View {
         .toolbar {
             ToolbarSpacer(.flexible)
             ToolbarItem(placement: .primaryAction) {
+                Button("Reset", systemImage: "arrow.counterclockwise") { store.resetDraft() }
+                    .help("Undo all changes")
+            }
+            ToolbarItem(placement: .primaryAction) {
                 Button("Close", systemImage: "xmark") { store.done() }
                     .help("Close this app")
             }
         }
-    }
-}
-
-/// `tint` on the whole form would also fill its buttons.
-private struct Switch: ToggleStyle {
-    let color: Color
-
-    func makeBody(configuration: Configuration) -> some View {
-        Toggle(configuration).toggleStyle(.switch).tint(color)
     }
 }
 
@@ -172,14 +188,24 @@ private struct Hero: View {
 
     var body: some View {
         VStack(spacing: 4) {
-            Button { store.chooseIcon() } label: {
-                AppIcon(image: draft.image, size: 96)
-                    .overlay {
-                        if hovering {
-                            RoundedRectangle(cornerRadius: 96 * 0.2237, style: .continuous).fill(.black.opacity(0.4))
-                            Image(systemName: "photo").font(.title2).foregroundStyle(.white)
+            Group {
+                if let icons = store.contents?.icons, !icons.isEmpty {
+                    Menu {
+                        Button("Choose Image…", systemImage: "photo") { store.chooseIcon() }
+                        if draft.icon != nil { Button("Use Original Icon", systemImage: "arrow.uturn.backward") { draft.icon = nil } }
+                        Section("Icons in the App") {
+                            ForEach(icons) { icon in
+                                Button { draft.icon = .inApp(icon) } label: {
+                                    Label { Text(verbatim: icon.name) } icon: { if let image = icon.menuImage { Image(nsImage: image) } }
+                                }
+                            }
                         }
-                    }
+                    } label: { icon }
+                        .menuStyle(.button)
+                        .menuIndicator(.hidden)
+                } else {
+                    Button { store.chooseIcon() } label: { icon }
+                }
             }
             .buttonStyle(.plain)
             .onHover { hovering = $0 }
@@ -205,6 +231,25 @@ private struct Hero: View {
         .padding(.top, 8)
         .padding(.bottom, 18)
     }
+
+    private var icon: some View {
+        AppIcon(image: draft.image, size: 96)
+            .overlay {
+                if hovering {
+                    RoundedRectangle(cornerRadius: 96 * 0.2237, style: .continuous).fill(.black.opacity(0.4))
+                    Image(systemName: "photo").font(.title2).foregroundStyle(.white)
+                }
+            }
+    }
+}
+
+private extension Contents.Icon {
+    /// Menus show images in their own size.
+    var menuImage: NSImage? {
+        let image = image
+        image?.size = NSSize(width: 24, height: 24)
+        return image
+    }
 }
 
 /// The one important decision, always in reach: which certificate, then sign.
@@ -213,9 +258,13 @@ private struct SignBar: View {
     @Environment(Store.self) private var store
     @State private var confirming = false
 
+    private var signature: SigningOptions.Signature { store.draft?.options.signature ?? .certificate }
+
     var body: some View {
         HStack(spacing: 14) {
-            if let identity = store.identity {
+            if signature != .certificate {
+                Label("Without a certificate", systemImage: "seal").foregroundStyle(.secondary)
+            } else if let identity = store.identity {
                 Menu {
                     Picker("Certificate", selection: Binding(get: { identity.id }, set: { store.identityID = $0 })) {
                         ForEach(store.identities.filter { $0.problem == nil }) { item in
@@ -251,12 +300,12 @@ private struct SignBar: View {
             }
             Spacer(minLength: 12)
             Button {
-                if let identity = store.identity, store.trust[identity.id] == .revoked { confirming = true } else { store.sign() }
-            } label: { Text("Sign").fontWeight(.semibold).frame(minWidth: 72) }
+                if signature == .certificate, let identity = store.identity, store.trust[identity.id] == .revoked { confirming = true } else { store.sign() }
+            } label: { Text(signature == .none ? "Save" : "Sign").fontWeight(.semibold).frame(minWidth: 72) }
                 .prominent()
                 .controlSize(.extraLarge)
                 .keyboardShortcut(.return)
-                .disabled(store.identity == nil || store.draft?.problem != nil)
+                .disabled(signature == .certificate && store.identity == nil || store.draft?.problem != nil)
                 .confirmationDialog("Apple has revoked this certificate", isPresented: $confirming) {
                     Button("Sign Anyway") { store.sign() }
                 } message: { Text("Apps signed with it will not install or open.") }
@@ -284,7 +333,7 @@ private struct Signing: View {
             AppIcon(image: store.draft?.image, size: 112)
                 .overlay { Ring(color: accent).padding(-10) }
             VStack(spacing: 4) {
-                Text("Signing \(store.draft?.name ?? "")").font(.title2.weight(.semibold))
+                Text("\(store.draft?.options.signature == SigningOptions.Signature.none ? "Saving" : "Signing") \(store.draft?.name ?? "")").font(.title2.weight(.semibold))
                 Text(step).foregroundStyle(.secondary).contentTransition(.opacity)
             }
         }

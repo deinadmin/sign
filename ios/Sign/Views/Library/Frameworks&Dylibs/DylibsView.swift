@@ -66,7 +66,7 @@ struct DylibsView: View {
                 }
             }
             .toolbar {
-                ToolbarItem(placement: .navigationBarLeading) {
+                BarItem(placement: .navigationBarLeading) {
                     Button(.localized("Cancel")) {
                         dismiss()
                     }
@@ -78,7 +78,7 @@ struct DylibsView: View {
                             .font(.headline)
                     }
                 }
-                ToolbarItem(placement: .navigationBarTrailing) {
+                BarItem(placement: .navigationBarTrailing) {
                     Button(.localized("Copy")) {
                         showDirectoryPicker = true
                     }

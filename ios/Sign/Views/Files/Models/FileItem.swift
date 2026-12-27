@@ -32,6 +32,11 @@ struct FileItem: Identifiable, Hashable {
         return ["zip", "ipa", "deb"].contains(ext)
     }
     
+    var isAppPackage: Bool {
+        guard !isDirectory, let ext = fileExtension?.lowercased() else { return false }
+        return ["ipa", "tipa"].contains(ext)
+    }
+    
     var isP12Certificate: Bool {
         guard let ext = fileExtension?.lowercased() else { return false }
         return ext == "p12"

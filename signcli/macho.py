@@ -10,7 +10,10 @@ MAGIC32 = b"\xce\xfa\xed\xfe"
 LOAD, ID, WEAK, REEXPORT, LAZY, UPWARD = 0xC, 0xD, 0x80000018, 0x8000001F, 0x20, 0x80000023
 LOADS = (LOAD, WEAK, REEXPORT, LAZY, UPWARD)
 RPATH, SEGMENT64, ENCRYPT, ENCRYPT64 = 0x8000001C, 0x19, 0x21, 0x2C
+SIGNATURE = 0x1D
+SDK_AT = {0x32: 16, 0x25: 12}  # LC_BUILD_VERSION, LC_VERSION_MIN_IPHONEOS -> offset of the SDK version
 ARM64 = 0x0100000C
+REMOVED = ".removed"
 
 
 def _lc_string(data, at):
@@ -87,6 +90,36 @@ class Slice:
     def add_weak(self, name):
         if name not in self.dylibs:
             self.cmds.append((WEAK, _dylib(WEAK, name)))
+
+    def unlink(self, names):
+        """Stop loading dylibs. Symbols refer to dylibs by position, so one that is not
+        at the end is replaced by an optional one that does not exist."""
+        gone = [cmd in LOADS and _lc_string(d, 8) in names for cmd, d in self.cmds]
+        last = max((i for i, (cmd, _) in enumerate(self.cmds) if cmd in LOADS and not gone[i]), default=-1)
+        self.cmds = [(WEAK, _dylib(WEAK, _lc_string(d, 8) + REMOVED)) if gone[i] else (cmd, d)
+                     for i, (cmd, d) in enumerate(self.cmds) if not gone[i] or i < last]
+
+    def raise_sdk(self, major):
+        """Claim to be built with at least this SDK. iOS turns on new designs by it."""
+        for i, (cmd, d) in enumerate(self.cmds):
+            at = SDK_AT.get(cmd)
+            if at and struct.unpack_from("<I", d, at)[0] < major << 16:
+                self.cmds[i] = (cmd, d[:at] + struct.pack("<I", major << 16) + d[at + 4:])
+
+    def certified(self, buf):
+        """Whether the signature was made with a certificate, not ad hoc. `buf` is the whole file."""
+        for cmd, d in self.cmds:
+            if cmd != SIGNATURE:
+                continue
+            start = self.base + struct.unpack_from("<I", d, 8)[0]
+            try:
+                for i in range(min(struct.unpack_from(">I", buf, start + 8)[0], 16)):
+                    kind, offset = struct.unpack_from(">II", buf, start + 12 + i * 8)
+                    if kind == 0x10000:  # CMS signature, only a header if ad hoc
+                        return struct.unpack_from(">I", buf, start + offset + 4)[0] > 8
+            except struct.error:
+                return False
+        return False
 
     def add_rpath(self, path):
         if path not in self.rpaths:

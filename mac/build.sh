@@ -4,6 +4,7 @@ set -e
 cd ${0:A:h}
 target=${1:-/Applications}
 command -v xcodegen >/dev/null || brew install xcodegen
+../ios/build.sh  # always the latest iPhone app
 mkdir -p build
 xcodegen generate --quiet
 xcodebuild -project Sign.xcodeproj -scheme Sign -configuration Release -derivedDataPath build/derived \

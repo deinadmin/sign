@@ -4,7 +4,7 @@ import os
 import shutil
 
 from . import certs
-from .paths import CERTS, LIBRARY, SIGNED, STATE, TWEAKS
+from .paths import CERTS, LIBRARY, SIGNED, TWEAKS
 
 
 def _apps(root):
@@ -37,8 +37,10 @@ def adopt(root):
         _copy(path, TWEAKS)
     for path in _apps(root):
         _copy(path, SIGNED)
-    if os.path.isfile(os.path.join(root, "state.json")) and not os.path.exists(STATE):
-        shutil.copy2(os.path.join(root, "state.json"), STATE)
+    for name in ("state.json", "sources.json"):  # sources.json belongs to the store of the Mac app
+        source, target = os.path.join(root, name), os.path.join(LIBRARY, name)
+        if os.path.isfile(source) and not os.path.exists(target):
+            shutil.copy2(source, target)
 
 
 def _copy(path, folder, mode=None):

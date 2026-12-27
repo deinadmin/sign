@@ -13,6 +13,14 @@ mkdir -p $helpers $libs $contents/Resources/{bin,Licenses}
 rsync -a --delete --exclude __pycache__ --exclude .DS_Store $project/signcli/ $contents/Resources/signcli/
 install -m 755 $project/bin/sign $contents/Resources/bin/sign
 
+# The iPhone app, unsigned. Sign installs it on paired devices with a certificate of the user.
+if [[ -f $project/ios/build/Sign.ipa ]]; then
+  install -m 644 $project/ios/build/Sign.ipa $contents/Resources/Sign.ipa
+  install -m 644 $project/ios/LICENSE "$contents/Resources/Licenses/Sign for iPhone LICENSE.txt"
+elif [[ $CONFIGURATION == Release ]]; then
+  echo "error: the iPhone app is missing. Run ios/build.sh first (mac/build.sh does)." >&2; exit 1
+fi
+
 # Copies a file and all Homebrew libraries it uses, and makes them find each other.
 typeset -A seen
 embed() {

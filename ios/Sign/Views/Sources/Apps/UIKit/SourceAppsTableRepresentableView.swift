@@ -58,6 +58,7 @@ struct SourceAppsTableRepresentableView: UIViewRepresentable {
     
     func updateUIView(_ tableView: UITableView, context: Context) {
         context.coordinator.uiTableView = tableView
+        tableView.sectionHeaderTopPadding = sortOption == .default ? 0 : UITableView.automaticDimension
         
         let sourcesChanged = context.coordinator.sources != sources
         let searchChanged = context.coordinator.searchText != searchText
@@ -225,7 +226,7 @@ extension SourceAppsTableRepresentableView { class Coordinator: NSObject, UITabl
         }
 
         cell.contentConfiguration = UIHostingConfiguration {
-            SourceAppsCellView(source: entry.source, app: entry.app)
+            SourceAppsCellView(source: entry.source, app: entry.app, showsSource: sources.count > 1)
         }
         return cell
     }
@@ -245,14 +246,16 @@ extension SourceAppsTableRepresentableView { class Coordinator: NSObject, UITabl
         }
     }
     
+    // Only the sorted lists have sections with titles.
+    func tableView(_ tableView: UITableView, heightForHeaderInSection section: Int) -> CGFloat {
+        sortOption == .default ? 0 : UITableView.automaticDimension
+    }
+    
     func tableView(_ tableView: UITableView, viewForHeaderInSection section: Int) -> UIView? {
-        let headerView = tableView.dequeueReusableHeaderFooterView(withIdentifier: "SectionHeader")
-        let title: String
+        guard sortOption != .default else { return nil }
         
-        switch sortOption {
-        case .default: title = .localized("%lld Apps", arguments: _sortedApps.count)
-        case .name, .date: title = _sortedSectionTitles[section]
-        }
+        let headerView = tableView.dequeueReusableHeaderFooterView(withIdentifier: "SectionHeader")
+        let title = _sortedSectionTitles[section]
         
         headerView?.contentConfiguration = UIHostingConfiguration {
             HStack {
@@ -260,6 +263,7 @@ extension SourceAppsTableRepresentableView { class Coordinator: NSObject, UITabl
                 Spacer()
             }
             .font(.headline)
+            .foregroundStyle(Color.primary)
             .padding(.vertical, 2)
         }
         
@@ -290,7 +294,7 @@ extension SourceAppsTableRepresentableView { class Coordinator: NSObject, UITabl
                 title: .localized("Copy Download URLs"),
                 image: UIImage(systemName: "list.bullet"),
                 children: self._contextActions(for: entry.app, with: { version in
-                    UIPasteboard.general.string = version?.absoluteString
+                    UIPasteboard.general.string = entry.app.downloadURL(of: version)?.absoluteString
                 }, image: UIImage(systemName: "doc.on.clipboard"))
             )
             
@@ -298,12 +302,7 @@ extension SourceAppsTableRepresentableView { class Coordinator: NSObject, UITabl
                 title: .localized("Previous Versions"),
                 image: UIImage(systemName: "square.and.arrow.down.on.square"),
                 children: self._contextActions(for: entry.app, with: { version in
-                    if let url = version {
-                        _ = DownloadManager.shared.startDownload(
-                            from: url,
-                            id: entry.app.currentUniqueId
-                        )
-                    }
+                    DownloadManager.shared.startDownload(entry.app, version: version)
                 }, image: UIImage(systemName: "arrow.down"))
             )
             
@@ -315,7 +314,7 @@ extension SourceAppsTableRepresentableView { class Coordinator: NSObject, UITabl
     
     private func _contextActions(
         for app: ASRepository.App,
-        with action: @escaping (URL?) -> Void,
+        with action: @escaping (ASRepository.App.Version?) -> Void,
         image: UIImage?
     ) -> [UIAction] {
         if let versions = app.versions, !versions.isEmpty {
@@ -324,7 +323,7 @@ extension SourceAppsTableRepresentableView { class Coordinator: NSObject, UITabl
                     title: version.version,
                     image: image
                 ) { _ in
-                    action(version.downloadURL)
+                    action(version)
                 }
             }
         } else {
@@ -333,7 +332,7 @@ extension SourceAppsTableRepresentableView { class Coordinator: NSObject, UITabl
                     title: app.currentVersion ?? "",
                     image: image
                 ) { _ in
-                    action(app.currentDownloadUrl)
+                    action(nil)
                 }
             ]
         }

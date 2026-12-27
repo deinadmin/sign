@@ -17,26 +17,18 @@ struct SourceAppsCellView: View {
     
     var source: ASRepository
     var app: ASRepository.App
+    /// Shows the icon of the source, if there is more than one.
+    var showsSource = true
     
     var body: some View {
-        VStack {
-            HStack(spacing: 2) {
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
                 FRIconCellView(
                     title: app.currentName,
                     subtitle: Self.appDescription(app: app),
-                    iconUrl: app.iconURL
+                    iconUrl: app.iconURL,
+                    badgeUrl: showsSource ? source.currentIconURL : nil
                 )
-                .overlay(alignment: .bottomLeading) {
-                    if let iconURL = source.currentIconURL {
-                        LazyImage(url: iconURL) { state in
-                            if let image = state.image {
-                                image
-                                    .appIconStyle(size: 20, isCircle: true, background: Color(uiColor: .secondarySystemBackground))
-                                    .offset(x: 41, y: 4)
-                            }
-                        }
-                    }
-                }
                 DownloadButtonView(app: app)
             }
             
@@ -48,15 +40,17 @@ struct SourceAppsCellView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
-                    .padding(.top, 2)
+                    .lineLimit(4)
+                    .padding(.top, 8)
             }
         }
+        .padding(.vertical, 4)
     }
     
     static func appDescription(app: ASRepository.App) -> String {
         let optionalComponents: [String?] = [
             app.currentVersion,
-            app.currentDescription ?? .localized("An awesome application")
+            app.currentDescription ?? app.developer
         ]
         
         let components: [String] = optionalComponents.compactMap { value in
@@ -70,6 +64,6 @@ struct SourceAppsCellView: View {
             return trimmed
         }
         
-        return components.joined(separator: " • ")
+        return components.joined(separator: " · ")
     }
 }

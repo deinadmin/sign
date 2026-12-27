@@ -8,6 +8,8 @@ files_*/
 /tweaks/
 /signed/
 /state.json
+/sources.json
+/downloads/
 *.ipa
 __pycache__/
 .DS_Store
@@ -15,3 +17,10 @@ __pycache__/
 /mac/Sign.xcodeproj/
 /ios/build/
 xcuserdata/
+/sync/.build/
+/sync/Worker/.wrangler/
+/mac/Local.xcconfig
+.env*
+*.pem
+*.key
+/sync/.swiftpm/

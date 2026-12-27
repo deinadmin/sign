@@ -8,24 +8,21 @@
 import SwiftUI
 
 extension Image {
-    /// Applies a certain style to an image
+    /// An app icon with the iOS shape, a hairline and a soft shadow.
     func appIconStyle(
-        size: CGFloat = 56,
-        lineWidth: CGFloat = 1,
+        size: CGFloat = 48,
         isCircle: Bool = false,
         background: Color = .clear
     ) -> some View {
-        self.resizable()
+        let shape = RoundedRectangle(cornerRadius: isCircle ? size / 2 : size * 0.2237, style: .continuous)
+        return self.resizable()
+            .interpolation(.high)
             .scaledToFit()
             .frame(width: size, height: size)
-            .background(
-                RoundedRectangle(cornerRadius: isCircle ? (size * 2) : (size * 0.2337), style: .continuous)
-                    .fill(background)
-            )
-            .overlay {
-                RoundedRectangle(cornerRadius: isCircle ? (size * 2) : (size * 0.2337), style: .continuous)
-                    .strokeBorder(.gray.opacity(0.3), lineWidth: lineWidth)
-            }
-            .clipShape(RoundedRectangle(cornerRadius: isCircle ? (size * 2) : (size * 0.2337), style: .continuous))
+            .background(background)
+            .clipShape(shape)
+            .overlay { shape.strokeBorder(.primary.opacity(0.1), lineWidth: 0.5) }
+            .shadow(color: .black.opacity(0.16), radius: size * 0.08, y: size * 0.04)
+            .accessibilityHidden(true)
     }
 }

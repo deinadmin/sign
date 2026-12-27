@@ -15,9 +15,8 @@ struct BulkInstallProgressView: View {
     @StateObject var viewModel = InstallerStatusViewModel()
     
     @AppStorage("sign.installationMethod") private var _installationMethod: Int = 0
-    @AppStorage("sign.serverMethod") private var _serverMethod: Int = 1
     @StateObject var installer: ServerInstaller
-    @State private var _isWebviewPresenting = false
+    @StateObject private var _prompt = InstallPrompt()
     @State private var progressTask: Task<Void, Never>?
     
     init(app: AppInfoPresentable) {
@@ -29,20 +28,26 @@ struct BulkInstallProgressView: View {
     }
     
     var body: some View {
-        VStack {
-            InstallProgressView(app: app, viewModel: viewModel)
-        }
-        .sheet(isPresented: $_isWebviewPresenting) {
-            SafariRepresentableView(url: installer.pageEndpoint).ignoresSafeArea()
-        }
-        .onReceive(viewModel.$status) { newStatus in
-            if case .ready = newStatus {
-                if _serverMethod == 0 {
-                    UIApplication.shared.open(URL(string: installer.iTunesLink)!)
-                } else if _serverMethod == 1 {
-                    _isWebviewPresenting = true
-                }
+        HStack(spacing: 18) {
+            InstallProgressView(app: app, viewModel: viewModel, size: 44)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(app.name ?? .localized("Unknown"))
+                    .fontWeight(.medium)
+                    .lineLimit(1)
+                Text(viewModel.statusLabel)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
             }
+            Spacer(minLength: 0)
+            if viewModel.isCompleted, let id = app.identifier {
+                Button(.localized("Open")) { UIApplication.openApp(with: id) }.glassButton()
+            }
+        }
+        .padding(.vertical, 6)
+        .padding(.leading, 4)
+        .installPrompt(_prompt, page: installer.pageEndpoint)
+        .onReceive(viewModel.$status) { newStatus in
+            if case .ready = newStatus { _prompt.ask(installer) }
             
             if case .installing = newStatus {
                 if progressTask == nil {
@@ -53,9 +58,7 @@ struct BulkInstallProgressView: View {
                 }
             }
             
-            if case .sendingPayload = newStatus, _serverMethod == 1 {
-                _isWebviewPresenting = false
-            }
+            if case .sendingPayload = newStatus { _prompt.stop() }
             
             switch newStatus {
             case .completed, .broken(_):
@@ -71,6 +74,7 @@ struct BulkInstallProgressView: View {
             BackgroundAudioManager.shared.start()
         }
         .onDisappear {
+            _prompt.stop()
             progressTask?.cancel()
             progressTask = nil
             BackgroundAudioManager.shared.stop()
@@ -108,6 +112,7 @@ struct BulkInstallProgressView: View {
                 
             } catch {
                 await MainActor.run {
+                    viewModel.status = .broken(error)
                     HeartbeatManager.shared.start(true)
                 }
             }

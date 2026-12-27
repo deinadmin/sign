@@ -38,8 +38,8 @@ public struct NBToolbarMenu<Content>: ToolbarContent where Content: View {
 			} label: {
 				NBButton(_title, systemImage: _icon, style: _style)
 			}
+			.tint(.primary)
 			.alignment(for: _inlined)
-			
 		}
 	}
 }

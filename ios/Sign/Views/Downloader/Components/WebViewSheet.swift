@@ -26,7 +26,7 @@ struct WebViewSheet: View {
             .navigationTitle("Web Browser")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .navigationBarLeading) {
+                BarItem(placement: .navigationBarLeading) {
                     Button("Close") {
                         dismiss()
                     }

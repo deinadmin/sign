@@ -26,14 +26,14 @@ struct ScreenshotPreviewView: View {
         NavigationStack {
             _imageScrollView()
                 .toolbar {
-                    ToolbarItem(placement: .topBarLeading) {
+                    BarItem(placement: .topBarLeading) {
                         if #available(iOS 26.0, *) {
                             Button(role: .close) { dismiss() }
                         } else {
                             Button(.localized("Close"), role: .cancel) { dismiss() }
                         }
                     }
-                    ToolbarItem(placement: .topBarTrailing) {
+                    BarItem(placement: .topBarTrailing) {
                         if #available(iOS 26.0, *) {
                             Text(verbatim: "\(currentIndex + 1) / \(screenshotURLs.count)")
                                 .font(.subheadline)

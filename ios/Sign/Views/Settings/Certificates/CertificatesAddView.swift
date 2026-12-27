@@ -18,126 +18,111 @@ struct CertificatesAddView: View {
 	@State private var _p12Password: String = ""
 	@State private var _certificateName: String = ""
 	
+	@State private var _isImporting = false
+	@State private var _isSaving = false
+	@State private var _problem: String?
 	
-	@State private var _isImportingP12Presenting = false
-	@State private var _isImportingMobileProvisionPresenting = false
-	@State private var _isPasswordAlertPresenting = false
-	@State private var _errorMessage: String = ""
-	@State private var _isErrorPresenting = false
-	
-	var saveButtonDisabled: Bool {
-		_p12URL == nil || _provisionURL == nil
-	}
+	private var _isComplete: Bool { _p12URL != nil && _provisionURL != nil }
 	
 	// MARK: Body
 	var body: some View {
-		NBNavigationView(.localized("New Certificate"), displayMode: .inline) {
+		NBNavigationView(.localized("Add Certificate"), displayMode: .inline) {
 			Form {
-				NBSection(.localized("Files")) {
-					_importButton(.localized("Import Certificate File"), file: _p12URL) {
-						_isImportingP12Presenting = true
-					}
-					_importButton(.localized("Import Provisioning File"), file: _provisionURL) {
-						_isImportingMobileProvisionPresenting = true
-					}
-				}
-				NBSection(.localized("Password")) {
-					SecureField(.localized("Enter Password"), text: $_p12Password)
+				Section {
+					_file(.localized("Certificate"), type: ".p12", symbol: "checkmark.seal", url: _p12URL)
+					_file(.localized("Profile"), type: ".mobileprovision", symbol: "doc.badge.gearshape", url: _provisionURL)
+					Button(_isComplete ? .localized("Choose Other Files…") : .localized("Choose Files…")) { _isImporting = true }
 				} footer: {
-					Text(.localized("Enter the password associated with the private key. Leave it blank if theres no password required."))
+					Text(.localized("You can select both files at once."))
 				}
 				
 				Section {
-					TextField(.localized("Nickname (Optional)"), text: $_certificateName)
+					SecureField(.localized("Password"), text: $_p12Password)
+						.onChange(of: _p12Password) { _ in _problem = nil }
+					TextField(.localized("Name (optional)"), text: $_certificateName)
+				} footer: {
+					if let _problem {
+						Label(_problem, systemImage: "exclamationmark.circle.fill").foregroundStyle(.red)
+					} else {
+						Text(.localized("Leave the password empty if the certificate has none."))
+					}
 				}
 			}
 			.toolbar {
 				NBToolbarButton(role: .cancel)
-				
-				NBToolbarButton(
-					.localized("Save"),
-					style: .text,
-					placement: .confirmationAction,
-					isDisabled: saveButtonDisabled
-				) {
-					_saveCertificate()
+			}
+			.bottomBar {
+				Button(action: _save) {
+					Text(.localized("Add Certificate"))
+						.fontWeight(.semibold)
+						.frame(maxWidth: .infinity)
 				}
+				.prominent()
+				.controlSize(.large)
+				.disabled(!_isComplete || _isSaving)
+				.padding(.horizontal, 20)
+				.padding(.vertical, 12)
 			}
-			.sheet(isPresented: $_isImportingP12Presenting) {
+			.sheet(isPresented: $_isImporting) {
 				FileImporterRepresentableView(
-					allowedContentTypes: [UTType.p12],
-					onDocumentsPicked: { urls in
-						guard let selectedFileURL = urls.first else { return }
-						self._p12URL = selectedFileURL
-					}
+					allowedContentTypes: [.p12, .mobileProvision],
+					allowsMultipleSelection: true,
+					onDocumentsPicked: _pick
 				)
-			}
-			.sheet(isPresented: $_isImportingMobileProvisionPresenting) {
-				FileImporterRepresentableView(
-					allowedContentTypes: [UTType.mobileProvision],
-					onDocumentsPicked: { urls in
-						guard let selectedFileURL = urls.first else { return }
-						self._provisionURL = selectedFileURL
-					}
-				)
-			}
-			.alert(isPresented: $_isPasswordAlertPresenting) {
-				Alert(
-					title: Text(.localized("Bad Password")),
-					message: Text(.localized("Please check the password and try again.")),
-					dismissButton: .default(Text(.localized("OK")))
-				)
-			}
-			.alert(isPresented: $_isErrorPresenting) {
-				Alert(
-					title: Text(.localized("Import Error")),
-					message: Text(_errorMessage),
-					dismissButton: .default(Text(.localized("OK")))
-				)
+				.ignoresSafeArea()
 			}
 		}
+		.presentationDetents([.height(620), .large])
 	}
-}
-
-// MARK: - Extension: View
-extension CertificatesAddView {
-	@ViewBuilder
-	private func _importButton(
-		_ title: String,
-		file: URL?,
-		action: @escaping () -> Void
-	) -> some View {
-		Button(title) {
-			action()
+	
+	private func _file(_ title: String, type: String, symbol: String, url: URL?) -> some View {
+		SymbolRow(symbol: symbol, title: url?.lastPathComponent ?? title, detail: url == nil ? type : title) {
+			if url != nil {
+				Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+			}
 		}
-		.foregroundColor(file == nil ? .accentColor : .disabled())
-		.disabled(file != nil)
-		.animation(.easeInOut(duration: 0.3), value: file != nil)
 	}
 }
 
 // MARK: - Extension: View (import)
 extension CertificatesAddView {
-	private func _saveCertificate() {
-        guard
-            let p12URL = _p12URL,
-            let provisionURL = _provisionURL,
-            FR.checkPasswordForCertificate(for: p12URL, with: _p12Password, using: provisionURL)
-        else {
-            _isPasswordAlertPresenting = true
-            return
-        }
-        
-        FR.handleCertificateFiles(
-            p12URL: p12URL,
-            provisionURL: provisionURL,
-            p12Password: _p12Password,
-            certificateName: _certificateName
-        ) { _ in
-            dismiss()
-        }
+	private func _pick(_ urls: [URL]) {
+		for url in urls {
+			switch url.pathExtension.lowercased() {
+			case "p12", "pfx": _p12URL = url
+			case "mobileprovision", "provisionprofile": _provisionURL = url
+			default: break
+			}
+		}
+		_problem = nil
+	}
+	
+	private func _save() {
+		guard let p12URL = _p12URL, let provisionURL = _provisionURL else { return }
+		
+		guard FR.checkPasswordForCertificate(for: p12URL, with: _p12Password, using: provisionURL) else {
+			UINotificationFeedbackGenerator().notificationOccurred(.error)
+			withAnimation {
+				_problem = _p12Password.isEmpty
+				? .localized("This certificate needs a password.")
+				: .localized("The password is wrong.")
+			}
+			return
+		}
+		
+		_isSaving = true
+		FR.handleCertificateFiles(
+			p12URL: p12URL,
+			provisionURL: provisionURL,
+			p12Password: _p12Password,
+			certificateName: _certificateName
+		) { error in
+			_isSaving = false
+			if error == nil {
+				dismiss()
+			} else {
+				withAnimation { _problem = .localized("The profile could not be read.") }
+			}
+		}
 	}
 }
-
-
-

@@ -1,14 +1,14 @@
 import CoreGraphics
 import Foundation
 
-/// Draws the standard macOS document icon with another app's icon on the page.
+/// Draws the standard document icon of macOS and iOS with another app's icon on the page.
 ///
-/// macOS has no public way to do this, so it asks the system's own renderer (IconServices).
-/// Every call is checked first: if a macOS update changes something, there is no image.
+/// There is no public way to do this, so it asks the system's own renderer (IconServices).
+/// Every call is checked first: if a system update changes something, there is no image.
 enum DocumentIcon {
     static func image(appIcon: CGImage, label: String, side: CGFloat, scale: CGFloat) -> CGImage? {
         dlopen("/System/Library/PrivateFrameworks/IconServices.framework/IconServices", RTLD_LAZY)
-        // On tiny pages macOS leaves out the margin around the app icon.
+        // On tiny pages the system leaves out the margin around the app icon.
         let shape = side < 22 ? "ISiOSAppRecipe" : "ISiOSMacAppRecipe"
         guard let icon = allocate("IFImage")?.initWith?(image: appIcon, scale: 1)?.takeRetainedValue(),
               let badge = compose(shape, ["kISPrimaryResourceKey": icon]),

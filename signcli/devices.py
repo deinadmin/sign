@@ -14,6 +14,7 @@ class Device:
         self.udid = hw["udid"]
         self.name = p.get("state", {}).get("name") or hw.get("marketingName", "?")
         self.model = hw.get("marketingName", hw.get("productType", ""))
+        self.type = hw.get("productType", "")
         self.os = p.get("software", {}).get("osVersionNumber", {}).get("stringValue", "")
         self.online = conn.get("state") in ("connected", "disconnected", "connecting")
         self.paired = conn.get("pairingState") == "paired"
@@ -95,8 +96,10 @@ def explain(text):
 
 
 class Install:
-    def __init__(self, udid, app):
-        self.state, self.detail = "running", ""
+    """Installs an unpacked app. `done` is called at the end, however it went."""
+
+    def __init__(self, udid, app, done=lambda: None):
+        self.state, self.detail, self._done = "running", "", done
         self._cmd = ["xcrun", "devicectl", "device", "install", "app", "--device", udid, app]
         self._proc = None
         threading.Thread(target=self._run, daemon=True).start()
@@ -112,6 +115,8 @@ class Install:
                 self.detail, self.state = explain(text), "failed"
         except OSError as e:
             self.detail, self.state = str(e), "failed"
+        finally:
+            self._done()
 
     def cancel(self):
         if self._proc and self._proc.poll() is None:

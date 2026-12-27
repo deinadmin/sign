@@ -8,6 +8,7 @@ let package = Package(
 	platforms: [
 		.iOS(.v14),
 		.tvOS(.v14),
+		.macOS("14.0"),
 		.custom("xros", versionString: "1.3")
 	],
     products: [

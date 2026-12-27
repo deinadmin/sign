@@ -17,36 +17,48 @@ extension Storage {
 		nickname: String? = nil,
 		ppq: Bool = false,
 		expiration: Date,
+		haptic: Bool = true,
 		completion: @escaping (Error?) -> Void
 	) {
-		let generator = UIImpactFeedbackGenerator(style: .light)
-		
-		let new = CertificatePair(context: context)
-		new.uuid = uuid
-		new.date = Date()
-		new.password = password
-		new.ppQCheck = ppq
-		new.expiration = expiration
-		new.nickname = nickname
-		
-        saveContext()
-        generator.impactOccurred()
-        completion(nil)
+		// The certificate list on screen uses the same context, so this has to be on the main thread.
+		DispatchQueue.main.async { [self] in
+			// The selection is a position in the list, and the new certificate goes to the top.
+			if let selected = selectedCertificate, !selected.revoked, (selected.expiration ?? .distantFuture) > Date() {
+				_selectedIndex += 1
+			} else {
+				_selectedIndex = 0
+			}
+			
+			let new = CertificatePair(context: context)
+			new.uuid = uuid
+			new.date = Date()
+			new.password = password
+			new.ppQCheck = ppq
+			new.expiration = expiration
+			new.nickname = nickname
+			
+			saveContext()
+			selectFittingCertificate()
+			if haptic { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
+			completion(nil)
+		}
 	}
     
-    func revokagedCertificate(for cert: CertificatePair) {
-        guard !cert.revoked else { return }
-		print("Checking revokage for \(cert.nickname ?? "Unknown")")
+	/// Asks Apple about the certificate. The status is 0 for valid, 1 for revoked, and 2 if there was no answer.
+	func revokagedCertificate(for cert: CertificatePair, completion: @escaping (Int32) -> Void = { _ in }) {
+		guard !cert.revoked else { return completion(1) }
         Zsign.checkRevokage(
             provisionPath: Storage.shared.getFile(.provision, from: cert)?.path ?? "",
             p12Path: Storage.shared.getFile(.certificate, from: cert)?.path ?? "",
             p12Password: cert.password ?? ""
         ) { (status, _, _) in
-            if status == 1 {
-                DispatchQueue.main.async {
+            DispatchQueue.main.async {
+                if status == 1 {
                     cert.revoked = true
                     Storage.shared.saveContext()
+                    Storage.shared.selectFittingCertificate()
                 }
+                completion(status)
             }
         }
     }
@@ -61,6 +73,8 @@ extension Storage {
     }
     
 	func deleteCertificate(for cert: CertificatePair) {
+		let index = certificates.firstIndex(of: cert)
+		
 		do {
 			if cert.p12Data == nil && cert.provisionData == nil {
 				if let url = getUuidDirectory(for: cert) {
@@ -69,11 +83,50 @@ extension Storage {
 			}
 			context.delete(cert)
 			saveContext()
+			
+			// Keep the same certificate selected, or go back to the newest one.
+			if let index {
+				if index < _selectedIndex {
+					_selectedIndex -= 1
+				} else if index == _selectedIndex {
+					_selectedIndex = 0
+				}
+			}
+			selectFittingCertificate()
 		} catch {
 			print(error)
 		}
 	}
 		
+	// MARK: Selection
+	
+	private var _selectedIndex: Int {
+		get { UserDefaults.standard.integer(forKey: "sign.selectedCert") }
+		set { UserDefaults.standard.set(newValue, forKey: "sign.selectedCert") }
+	}
+	
+	/// All certificates in the order of the list, the newest first.
+	var certificates: [CertificatePair] {
+		let request = CertificatePair.fetchRequest()
+		request.sortDescriptors = [NSSortDescriptor(keyPath: \CertificatePair.date, ascending: false)]
+		return (try? context.fetch(request)) ?? []
+	}
+	
+	/// The certificate new apps are signed with.
+	var selectedCertificate: CertificatePair? {
+		let all = certificates
+		return all.indices.contains(_selectedIndex) ? all[_selectedIndex] : nil
+	}
+	
+	/// Selects a certificate that works on this device, unless the selected one does. Changes nothing if there is none.
+	func selectFittingCertificate() {
+		let trust = CertificateTrust.shared
+		if let selected = selectedCertificate, !trust.status(of: selected).isBad, trust.fits(selected) != false { return }
+		if let index = certificates.firstIndex(where: { !trust.status(of: $0).isBad && trust.fits($0) == true }) {
+			_selectedIndex = index
+		}
+	}
+	
 	enum FileRequest: String {
 		case certificate = "p12"
 		case provision = "mobileprovision"

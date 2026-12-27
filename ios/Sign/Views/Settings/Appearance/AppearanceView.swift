@@ -9,153 +9,65 @@ import SwiftUI
 import NimbleViews
 
 struct AppearanceView: View {
-    @AppStorage("sign.userInterfaceStyle") private var _userIntefacerStyle: Int = UIUserInterfaceStyle.unspecified.rawValue
-    
-	@AppStorage("sign.libraryCellAppearance") private var _libraryCellAppearance: Int = 0
-	
-	private let _libraryCellAppearanceMethods: [String] = [
-		.localized("Standard"),
-		.localized("Pill")
-	]
-	
-	@AppStorage("sign.storeCellAppearance") private var _storeCellAppearance: Int = 1
-	
-	private let _storeCellAppearanceMethods: [String] = [
-		.localized("Standard"),
-		.localized("Big Description")
-	]
-	
-	@AppStorage("sign.accentColor") private var _selectedAccentColor: Int = 0
-	@StateObject private var accentColorManager = AccentColorManager.shared
-    
-	private let _accentColors: [(name: String, color: Color)] = [
-		(.localized("Default"), Color(.displayP3, red: 0.245, green: 0.440, blue: 0.975)),
-		(.localized("Cherry"), Color(red: 0xFF/255, green: 0x8B/255, blue: 0x92/255)),
-		(.localized("Red"), .red),
-		(.localized("Orange"), .orange),
-		(.localized("Yellow"), .yellow),
-		(.localized("Green"), .green),
-		(.localized("Blue"), .blue),
-		(.localized("Purple"), .purple),
-		(.localized("Pink"), .pink),
-		(.localized("Indigo"), .indigo),
-		(.localized("Mint"), .mint),
-		(.localized("Cyan"), .cyan),
-		(.localized("Teal"), .teal)
-	]
-	
-	private var currentAccentColor: Color {
-		accentColorManager.currentAccentColor
+	@AppStorage("sign.userInterfaceStyle") private var _style: Int = UIUserInterfaceStyle.unspecified.rawValue
+	@AppStorage("sign.storeCellAppearance") private var _storeCell: Int = 0
+	@AppStorage("sign.accentColor") private var _accent: Int = 0
+
+	var body: some View {
+		NBList(.localized("Appearance")) {
+			Section {
+				Picker(.localized("Appearance"), selection: $_style) {
+					ForEach(UIUserInterfaceStyle.allCases.sorted { $0.rawValue < $1.rawValue }, id: \.rawValue) {
+						Text($0.label).tag($0.rawValue)
+					}
+				}
+				.pickerStyle(.segmented)
+				.listRowInsets(EdgeInsets())
+				.listRowBackground(Color.clear)
+			}
+
+			NBSection(.localized("Accent Color")) {
+				LazyVGrid(columns: [GridItem(.adaptive(minimum: 44), spacing: 10)], spacing: 14) {
+					ForEach(Array(AccentColorManager.colors.enumerated()), id: \.offset) { index, item in
+						_swatch(item, index: index)
+					}
+				}
+				.padding(.vertical, 8)
+			} footer: {
+				Text(.localized("The pages of an app use the color of its icon."))
+			}
+
+			NBSection(.localized("Store")) {
+				Toggle(.localized("Show app descriptions"), isOn: Binding(
+					get: { _storeCell != 0 },
+					set: { _storeCell = $0 ? 1 : 0 }
+				))
+			}
+		}
+		.onChange(of: _style) { value in
+			if let style = UIUserInterfaceStyle(rawValue: value) {
+				UIApplication.topViewController()?.view.window?.overrideUserInterfaceStyle = style
+			}
+		}
 	}
 
-    var body: some View {
-        NBList(.localized("Appearance")) {
-            
-            Section {
-                Picker(.localized("Appearance"), selection: $_userIntefacerStyle) {
-                    ForEach(UIUserInterfaceStyle.allCases.sorted(by: { $0.rawValue < $1.rawValue }), id: \.rawValue) { style in
-                        Text(style.label).tag(style.rawValue)
-                    }
-                }
-                .pickerStyle(.segmented)
-            }
-			
-			NBSection(.localized("Sources")) {
-                _storePreview()
-				Picker(.localized("Store Cell Appearance"), selection: $_storeCellAppearance) {
-					ForEach(_storeCellAppearanceMethods.indices, id: \.description) { index in
-						Text(_storeCellAppearanceMethods[index]).tag(index)
-					}
-				}
-				.pickerStyle(.inline)
-                .labelsHidden()
-			}
-			
-			NBSection(.localized("Accent Color")) {
-				_accentColorPreview()
-				Picker(.localized("Accent Color"), selection: $_selectedAccentColor) {
-					ForEach(_accentColors.indices, id: \.description) { index in
-						HStack {
-							Circle()
-								.fill(_accentColors[index].color)
-								.frame(width: 20, height: 20)
-							Text(_accentColors[index].name)
-						}
-						.tag(index)
-					}
-				}
-				.pickerStyle(.inline)
-				.labelsHidden()
-			}
-		}
-        .onChange(of: _userIntefacerStyle) { value in
-            if let style = UIUserInterfaceStyle(rawValue: value) {
-                UIApplication.topViewController()?.view.window?.overrideUserInterfaceStyle = style
-            }
-        }
-		.onChange(of: _selectedAccentColor) { _ in
-			accentColorManager.updateGlobalTintColor()
-		}
-    }
-	
-	@ViewBuilder
-	private func _libraryPreview() -> some View {
-		HStack(spacing: 9) {
-			Image(uiImage: (UIImage(named: Bundle.main.iconFileName ?? ""))! )
-				.appIconStyle(size: 57)
-			
-			NBTitleWithSubtitleView(
-				title: Bundle.main.name,
-				subtitle: "\(Bundle.main.version) • \(Bundle.main.bundleIdentifier ?? "")",
-				linelimit: 0
-			)
-			
-			FRExpirationPillView(
-				title: .localized("Install"),
-				showOverlay: _libraryCellAppearance == 0,
-				expiration: Date.now.expirationInfo()
-			).animation(.spring, value: _libraryCellAppearance)
-		}
-	}
-    
-    @ViewBuilder
-    private func _storePreview() -> some View {
-        VStack {
-            HStack(spacing: 9) {
-                Image(uiImage: (UIImage(named: Bundle.main.iconFileName ?? ""))! )
-                    .appIconStyle(size: 57)
-                
-                NBTitleWithSubtitleView(
-                    title: Bundle.main.name,
-                    subtitle: "\(Bundle.main.version) • " + .localized("An awesome application"),
-                    linelimit: 0
-                )
-            }
-            
-            if _storeCellAppearance != 0 {
-                Text(.localized("An awesome application"))
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(18)
-                    .padding(.top, 2)
-            }
-        }
-        .animation(.spring, value: _storeCellAppearance)
-    }
-	
-	@ViewBuilder
-	private func _accentColorPreview() -> some View {
-		HStack(spacing: 9) {
+	private func _swatch(_ item: AccentColorManager.Item, index: Int) -> some View {
+		Button {
+			UISelectionFeedbackGenerator().selectionChanged()
+			AccentColorManager.shared.select(index)
+		} label: {
 			Circle()
-				.fill(currentAccentColor)
-				.frame(width: 57, height: 57)
-			
-			NBTitleWithSubtitleView(
-				title: .localized("Accent Color"),
-				subtitle: .localized("This is the current accent color"),
-				linelimit: 0
-			)
+				.fill(item.color.gradient)
+				.frame(width: 34, height: 34)
+				.padding(5)
+				.overlay {
+					if _accent == index {
+						Circle().strokeBorder(item.color, lineWidth: 2.5)
+					}
+				}
 		}
+		.buttonStyle(.plain)
+		.accessibilityLabel(Text(item.name))
+		.accessibilityAddTraits(_accent == index ? .isSelected : [])
 	}
 }

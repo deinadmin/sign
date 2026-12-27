@@ -1,12 +1,13 @@
 import ImageIO
 import QuickLookThumbnailing
 
-/// Shows IPA files as a normal document with the icon of the app inside, in the Finder and in open dialogs.
+/// Shows IPA files as a normal document with the icon of the app inside, in the Finder, the Files app and open dialogs.
+/// Used by the Mac app and the iPhone app.
 final class ThumbnailProvider: QLThumbnailProvider {
     override func provideThumbnail(for request: QLFileThumbnailRequest, _ handler: @escaping (QLThumbnailReply?, Error?) -> Void) {
         let side = min(request.maximumSize.width, request.maximumSize.height)
-        // Without a reply macOS keeps the standard file icon, which has Sign's icon on the page.
-        // The undocumented setting stops the Finder from putting the document on a white card.
+        // Without a reply the system keeps the standard file icon, which has Sign's icon on the page.
+        // The undocumented setting stops the Finder and the Files app from putting the document on a white card.
         guard QLThumbnailReply.instancesRespond(to: Selector(("setIconFlavor:"))),
               let data = try? IPAIcon.read(request.fileURL),
               let source = CGImageSourceCreateWithData(data as CFData, nil),

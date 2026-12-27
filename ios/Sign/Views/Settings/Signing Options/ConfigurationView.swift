@@ -22,8 +22,8 @@ struct ConfigurationView: View {
 					dataDict: $_optionsManager.options.displayNames
 				)
 			)
-			NavigationLink(.localized("Identifers"), destination: ConfigurationDictView(
-					title: .localized("Identifers"),
+			NavigationLink(.localized("Identifiers"), destination: ConfigurationDictView(
+					title: .localized("Identifiers"),
 					dataDict: $_optionsManager.options.identifiers
 				)
 			)
@@ -64,7 +64,7 @@ struct ConfigurationView: View {
 extension ConfigurationView {
 	@ViewBuilder
 	private func _randomMenuItem() -> some View {
-		Section(_optionsManager.options.ppqString) {
+		NBSection(_optionsManager.options.ppqString) {
 			Button(.localized("Change")) {
 				isRandomAlertPresenting = true
 			}

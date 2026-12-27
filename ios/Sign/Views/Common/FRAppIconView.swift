@@ -17,10 +17,7 @@ struct FRAppIconView: View {
 	}
 	
 	var body: some View {
-		if
-			let iconFilePath = Storage.shared.getAppDirectory(for: _app)?.appendingPathComponent(_app.icon ?? ""),
-			let uiImage = UIImage(contentsOfFile: iconFilePath.path)
-		{
+		if let uiImage = AppIcons.image(for: _app) {
 			Image(uiImage: uiImage)
 				.appIconStyle(size: _size)
 		} else {

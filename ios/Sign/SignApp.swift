@@ -14,37 +14,39 @@ import IDeviceSwift
 struct SignApp: App {
 	@UIApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
 	let heartbeat = HeartbeatManager.shared
-	@StateObject var downloadManager = DownloadManager.shared
 	@StateObject var accentColorManager = AccentColorManager.shared
-    @StateObject var extractManager = ExtractManager.shared
 	@StateObject var logsManager = LogsManager.shared
 	let storage = Storage.shared
+	@StateObject private var _sync = SyncManager.shared
+	@Environment(\.scenePhase) private var _scenePhase
 
 	var body: some Scene {
 		WindowGroup {
-			VStack {
-                ExtractHeaderView(extractManager: extractManager)
-                    .transition(.move(edge: .top).combined(with: .opacity))
-				DownloadHeaderView(downloadManager: downloadManager)
-					.transition(.move(edge: .top).combined(with: .opacity))
-				VariedTabbarView()
-					.environment(\.managedObjectContext, storage.context)
-					.onOpenURL(perform: _handleURL)
-					.transition(.move(edge: .top).combined(with: .opacity))
-			}
-			.animation(.smooth, value: downloadManager.manualDownloads.description)
-            .animation(.smooth, value: extractManager.extractItems.description)
-			.onReceive(accentColorManager.objectWillChange) { _ in
-				accentColorManager.updateGlobalTintColor()
-			}
-			.onAppear {
-				accentColorManager.updateGlobalTintColor()
-				if logsManager.isCapturing { logsManager.startCapture() }
-			}
+			RootView()
+				.environment(\.managedObjectContext, storage.context)
+				.environment(\.accent, accentColorManager.currentAccentColor)
+				.tint(accentColorManager.currentAccentColor)
+				.onOpenURL(perform: _handleURL)
+				.sheet(isPresented: Binding(get: { _sync.step != nil }, set: { if !$0 { _sync.endPairing() } })) {
+					PairingSheet()
+						.environment(\.accent, accentColorManager.currentAccentColor)
+						.tint(accentColorManager.currentAccentColor)
+				}
+				.onChange(of: _scenePhase) { phase in
+					if phase == .active { _sync.activate() } else if phase == .background { _sync.deactivate() }
+				}
+				.onReceive(accentColorManager.objectWillChange) { _ in
+					accentColorManager.updateGlobalTintColor()
+				}
+				.onAppear {
+					accentColorManager.updateGlobalTintColor()
+					if logsManager.isCapturing { logsManager.startCapture() }
+				}
 		}
 	}
 	
 	private func _handleURL(_ url: URL) {
+		if _sync.open(url) { return }
 		if url.scheme == "sign" {
 			if let fullPath = url.validatedScheme(after: "/source/") {
 				FR.handleSource(fullPath) { }
@@ -77,6 +79,9 @@ class AppDelegate: NSObject, UIApplicationDelegate {
         _ application: UIApplication,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
+        
+        // The server reads this value directly, so it needs the same default as the settings.
+        UserDefaults.standard.register(defaults: ["sign.serverMethod": 1])
         
         _createPipeline()
         _createSourcesDirectory()

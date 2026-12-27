@@ -45,52 +45,42 @@ where 	Content: View,
 	public var body: some View {
 		Section(
 			header:
-				HStack(alignment: .center, spacing: 4) {
+				HStack(alignment: .firstTextBaseline, spacing: 6) {
 					if let _systemName {
-						Image(systemName: _systemName)
-							.font(.system(size: 12))
-							.offset(y: -2)
+						Image(systemName: _systemName).imageScale(.small)
 					}
 					
 					Text(_headerText)
-						.fontWeight(.bold)
-						.font(.title2)
-						.foregroundStyle(.primary)
-						
 					
-                    Spacer()
-                    
+					Spacer()
+					
 					if let _headerTextSecondary {
-                        if #available(iOS 26.0, *) {
-                            Text(_headerTextSecondary)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .contentTransition(.numericText())
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 4.4)
-                                .background(Color(uiColor: .quaternarySystemFill))
-                                .clipShape(Capsule())
-                                .glassEffect()
-                        } else {
-                            Text(_headerTextSecondary)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .contentTransition(.numericText())
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 4.4)
-                                .background(Color(uiColor: .quaternarySystemFill))
-                                .clipShape(Capsule())
-                        }
+						Text(_headerTextSecondary)
+							.fontWeight(.regular)
+							.foregroundStyle(Color.secondary)
+							.contentTransition(.numericText())
 					}
 				}
-				.offset(y: 2)
+				.font(.headline)
+				.foregroundStyle(Color.primary)
+				.textCase(nil)
+				.alignedWithCard()
 			,
 			footer: _footer
-				.font(.caption)
-				.foregroundColor(.secondary)
 		) {
 			_content
 		}
-		.headerProminence(.increased)
+	}
+}
+
+private extension View {
+	/// Starts the header where the card and the title of the page start. By default iOS moves it in as far as the rows.
+	@ViewBuilder
+	func alignedWithCard() -> some View {
+		if #available(iOS 26.0, *) {
+			listRowInsets(.horizontal, 0)
+		} else {
+			self
+		}
 	}
 }

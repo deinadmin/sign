@@ -55,84 +55,55 @@ struct FileRow: View {
     
     @State private var showingConfirmationDialog = false
     
+    private var _symbol: String {
+        if file.isAppDirectory { "app" }
+        else if file.isDirectory { "folder" }
+        else if file.isArchive { "doc.zipper" }
+        else if file.isPlistFile { "list.bullet.rectangle" }
+        else if file.isP12Certificate { "checkmark.seal" }
+        else { "doc" }
+    }
+    
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 14) {
+            if viewModel.isEditMode == .active {
+                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                    .font(.title3)
+                    .foregroundStyle(isSelected ? AnyShapeStyle(.tint) : AnyShapeStyle(.tertiary))
+            }
             Group {
-                if file.isDirectory {
-                    if file.isAppDirectory {
-                        Image(systemName: "app.badge")
-                            .foregroundColor(.accentColor)
-                    } else {
-                        Image(systemName: "folder")
-                            .foregroundColor(.accentColor)
-                    }
-                } else if file.isImageFile {
+                if file.isImageFile {
                     ImageRow(file: file)
-                } else if file.isArchive {
-                    Image(systemName: "doc.zipper")
-                        .foregroundColor(.accentColor)
-                } else if file.isPlistFile {
-                    Image(systemName: "list.bullet")
-                        .foregroundColor(.accentColor)
-                } else if file.isP12Certificate {
-                    Image(systemName: "key")
-                        .foregroundColor(.accentColor)
+                } else if file.isAppPackage {
+                    DocumentIconRow(file: file)
                 } else {
-                    Image(systemName: "doc")
-                        .foregroundColor(.accentColor)
+                    Image(systemName: _symbol).foregroundStyle(.tint)
                 }
             }
-            .font(.title2)
+            .font(.title3)
             .frame(width: 32, height: 32)
-            .contentShape(Rectangle())
-            .animation(.spring(), value: file.isDirectory)
             
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 2) {
                 Text(file.name)
-                    .font(.body)
+                    .fontWeight(.medium)
                     .lineLimit(1)
-                
-                HStack(spacing: 4) {
-                    if !file.isDirectory {
-                        Text(file.formattedSize)
-                            .font(.caption)
-                            .foregroundColor(.secondary)
-                    }
-                    if let date = file.creationDate {
-                        if !file.isDirectory {
-                            Text("•")
-                                .font(.caption)
-                                .foregroundColor(.secondary)
-                        }
-                        Text(date, style: .date)
-                            .font(.caption)
-                            .foregroundColor(.secondary)
-                    }
-                }
+                    .truncationMode(.middle)
+                Text([
+                    file.isDirectory ? "" : file.formattedSize,
+                    file.creationDate?.formatted(date: .abbreviated, time: .omitted) ?? ""
+                ].dotted)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             
-            Spacer()
-            if viewModel.isEditMode == .inactive {
-                if file.isDirectory {
-                    Image(systemName: "chevron.right")
-                        .foregroundColor(.secondary)
-                        .font(.system(size: 12))
-                }
-            }
-            else {
-                if isSelected {
-                    Image(systemName: "checkmark.circle.fill")
-                        .foregroundColor(.accentColor)
-                        .font(.system(size: 22))
-                }
-                else {
-                    Image(systemName: "circle")
-                        .foregroundColor(.secondary)
-                        .font(.system(size: 22))
-                }
+            if file.isDirectory, viewModel.isEditMode == .inactive {
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.tertiary)
             }
         }
-        .padding(.vertical, 6)
+        .padding(.vertical, 4)
         .contentShape(Rectangle())
         .onTapGesture {
             if viewModel.isEditMode == .active {
@@ -154,7 +125,7 @@ struct FileRow: View {
         ) {
             fileConfirmationDialogButtons()
         }
-        .contextMenu {
+        .actionMenu {
             fileConfirmationDialogButtons()
         }
     }
@@ -165,7 +136,7 @@ struct FileRow: View {
             Button {
                 quickLookFileURL = file.url
             } label: {
-                Label(String(localized: "Preview"), systemImage: "eye")
+                Label(.localized("Preview"), systemImage: "eye")
             }
         }
         
@@ -173,7 +144,7 @@ struct FileRow: View {
             Button {
                 textEditorFileURL = file.url
             } label: {
-                Label(String(localized: "Text Editor"), systemImage: "doc.plaintext")
+                Label(.localized("Text Editor"), systemImage: "doc.plaintext")
             }
         }
         
@@ -181,7 +152,7 @@ struct FileRow: View {
             Button {
                 plistFileURL = file.url
             } label: {
-                Label(String(localized: "Plist Editor"), systemImage: "list.bullet")
+                Label(.localized("Plist Editor"), systemImage: "list.bullet")
             }
         }
         
@@ -189,7 +160,7 @@ struct FileRow: View {
             Button {
                 hexEditorFileURL = file.url
             } label: {
-                Label(String(localized: "Hex Editor"), systemImage: "doc.text")
+                Label(.localized("Hex Editor"), systemImage: "doc.text")
             }
         }
         
@@ -197,7 +168,7 @@ struct FileRow: View {
             Button {
                 viewModel.importCertificate(file)
             } label: {
-                Label(String(localized: "Import Certificate"), systemImage: "key")
+                Label(.localized("Import Certificate"), systemImage: "key")
             }
         }
         
@@ -205,7 +176,7 @@ struct FileRow: View {
             Button {
                 onImportIpa(file)
             } label: {
-                Text(String(localized: "Import to Library"))
+                Text(.localized("Import to Library"))
                 Image(systemName: "square.grid.2x2.fill")
             }
         }
@@ -214,7 +185,7 @@ struct FileRow: View {
             Button {
                 onPackageApp(file)
             } label: {
-                Label(String(localized: "Package as IPA"), systemImage: "doc.zipper")
+                Label(.localized("Package as IPA"), systemImage: "doc.zipper")
             }
         }
         
@@ -222,14 +193,14 @@ struct FileRow: View {
             Button {
                 onExtractArchive(file)
             } label: {
-                Label(String(localized: "Extract"), systemImage: "doc.zipper")
+                Label(.localized("Extract"), systemImage: "doc.zipper")
             }
         }
 
         Button {
             moveFileItem = file
         } label: {
-            Label(String(localized: "Move"), systemImage: "folder")
+            Label(.localized("Move"), systemImage: "folder")
         }
         
         Button {
@@ -245,20 +216,18 @@ struct FileRow: View {
                 }
             )
         } label: {
-            Label(String(localized: "Rename"), systemImage: "pencil")
+            Label(.localized("Rename"), systemImage: "pencil")
         }
         
         Button {
             shareItems = [file.url]
             UIActivityViewController.show(activityItems: shareItems)
         } label: {
-            Label(String(localized: "Share"), systemImage: "square.and.arrow.up")
+            Label(.localized("Share"), systemImage: "square.and.arrow.up")
         }
         
-        Button(role: .destructive) {
+        DeleteButton {
             viewModel.deleteFile(file)
-        } label: {
-            Label(String(localized: "Delete"), systemImage: "trash")
         }
     }
 }

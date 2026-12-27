@@ -21,7 +21,7 @@ struct TextEditorView: View {
                 .font(.system(size: 12, design: .monospaced))
                 .navigationTitle(fileURL.lastPathComponent).navigationBarTitleDisplayMode(.inline)
                 .toolbar { 
-                    ToolbarItem(placement: .cancellationAction) {
+                    BarItem(placement: .cancellationAction) {
                         Button(String(localized: "Cancel")) { dismiss() }
                     }
                     ToolbarItem(placement: .confirmationAction) {

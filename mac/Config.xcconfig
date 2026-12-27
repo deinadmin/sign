@@ -1,0 +1,4 @@
+// Values that do not belong in git are in Local.xcconfig, which git ignores:
+// CLOUDFLARE_CLIENT_ID = <the ID of your OAuth client, see docs/pairing.md>
+CLOUDFLARE_CLIENT_ID =
+#include? "Local.xcconfig"

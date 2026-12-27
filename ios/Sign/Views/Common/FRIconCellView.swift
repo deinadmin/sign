@@ -7,57 +7,50 @@
 
 import SwiftUI
 import NukeUI
-import NimbleViews
 
 // MARK: - View
+/// A row with an icon from the internet.
 struct FRIconCellView: View {
 	var title: String
 	var subtitle: String
 	var iconUrl: URL?
-	var trailing: AnyView?
-	
-	init(
-		title: String,
-		subtitle: String,
-		iconUrl: URL?,
-		trailing: AnyView? = nil
-	) {
-		self.title = title
-		self.subtitle = subtitle
-		self.iconUrl = iconUrl
-		self.trailing = trailing
-	}
+	/// A second, small icon in the corner.
+	var badgeUrl: URL?
 	
 	// MARK: Body
 	var body: some View {
-		HStack(spacing: 9) {
-			if let iconURL = iconUrl {
-				LazyImage(url: iconURL) { state in
-					if let image = state.image {
-						image.appIconStyle()
-					} else {
-						standardIcon
+		HStack(spacing: 14) {
+			LazyImage(url: iconUrl) { state in
+				if let image = state.image {
+					image.appIconStyle()
+				} else {
+					Image("App_Unknown").appIconStyle()
+				}
+			}
+			.overlay(alignment: .bottomTrailing) {
+				if let badgeUrl {
+					LazyImage(url: badgeUrl) { state in
+						if let image = state.image {
+							image
+								.appIconStyle(size: 18, isCircle: true, background: Color(uiColor: .secondarySystemBackground))
+								.offset(x: 5, y: 5)
+						}
 					}
 				}
-			} else {
-				standardIcon
 			}
 			
-			NBTitleWithSubtitleView(
-				title: title,
-				subtitle: subtitle,
-				linelimit: 0
-			)
-			
-			if let trailing = trailing {
-				Spacer()
-				trailing
+			VStack(alignment: .leading, spacing: 2) {
+				Text(title)
+					.fontWeight(.medium)
+					.lineLimit(1)
+				if !subtitle.isEmpty {
+					Text(subtitle)
+						.font(.subheadline)
+						.foregroundStyle(.secondary)
+						.lineLimit(1)
+				}
 			}
+			.frame(maxWidth: .infinity, alignment: .leading)
 		}
-	}
-	
-	var standardIcon: some View {
-		Image("App_Unknown")
-			.appIconStyle()
 	}
 }

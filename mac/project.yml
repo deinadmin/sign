@@ -2,6 +2,9 @@ name: Sign
 options:
   deploymentTarget: { macOS: "26.0" }
   createIntermediateGroups: true
+configFiles:
+  Debug: Config.xcconfig
+  Release: Config.xcconfig
 settings:
   base:
     SWIFT_VERSION: "6.0"
@@ -9,11 +12,14 @@ settings:
     SWIFT_APPROACHABLE_CONCURRENCY: YES
     MARKETING_VERSION: "1.0"
     CURRENT_PROJECT_VERSION: "1"
+packages:
+  SignSync: { path: ../sync }  # encryption, pairing and sync, shared with the iPhone app
+  AltSourceKit: { path: ../ios/AltSourceKit }  # reads app sources, shared with the iPhone app
 targets:
   Sign:
     type: application
     platform: macOS
-    sources: [Sources, Resources/Assets.xcassets, { path: Resources/AppIcon.icon, type: file, buildPhase: resources }]
+    sources: [Sources, Resources/Assets.xcassets, { path: Resources/AppIcon.icon, type: file, buildPhase: resources }, { path: ../sync/Worker/worker.js, type: file, buildPhase: resources }]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: local.sign.mac
@@ -25,6 +31,8 @@ targets:
         ENABLE_USER_SCRIPT_SANDBOXING: NO
     dependencies:
       - target: Thumbnail
+      - package: AltSourceKit
+      - { package: SignSync, products: [SignSync, SignCloud] }
     postBuildScripts:
       - name: Bundle Python core and tools
         script: '"$SRCROOT/bundle.sh" "$TARGET_BUILD_DIR/$WRAPPER_NAME"'
@@ -35,6 +43,7 @@ targets:
       properties:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CloudflareClientID: $(CLOUDFLARE_CLIENT_ID)
         LSApplicationCategoryType: public.app-category.developer-tools
         NSDocumentsFolderUsageDescription: Sign opens the files and folders you choose.
         NSDownloadsFolderUsageDescription: Sign opens the IPA files you choose.

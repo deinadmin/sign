@@ -6,7 +6,7 @@ DERIVED := mac/build/derived
 RUNNING := [S]ign.app/Contents/MacOS/Sign$$
 
 .DEFAULT_GOAL := help
-.PHONY: help install run test mac mac-dev mac-open mac-stop mac-restart mac-xcode mac-project ios ios-xcode
+.PHONY: help install run test test-sync mac mac-dev mac-open mac-stop mac-restart mac-xcode mac-project ios ios-xcode
 
 help: ## Show this list
 	@awk -F ':.*## ' '/^[a-z-]+:.*## / { printf "  \033[1mmake %-12s\033[0m %s\n", $$1, $$2 }' $(MAKEFILE_LIST)
@@ -17,10 +17,13 @@ install: ## Install dependencies and link `sign` into ~/.local/bin
 run: ## Open the terminal menu, or sign one app: make run IPA=path/to/app.ipa
 	@bin/sign $${IPA:+"$$IPA"}
 
-test: ## Run all tests
+test: ## Run the tests of the Python core
 	$(PYTHON) -m unittest discover -s tests
 
-mac: ## Build the Mac app, install it and open it (other folder: APPS=~/Applications)
+test-sync: ## Test the sync between Mac and iPhone, with its Worker on this Mac (needs Node.js)
+	sync/test.sh
+
+mac: ## Build the iPhone app and the Mac app that includes it, install the Mac app and open it (other folder: APPS=~/Applications)
 	mac/build.sh $(APPS)
 	@$(MAKE) --no-print-directory mac-restart
 

@@ -20,4 +20,36 @@ Eine veränderte Version von [Ksign](https://github.com/Nyasami/Ksign) von Nyasa
 - Die App-Quelle von Ksign ist nicht mehr voreingestellt.
 - `.ksign`-Dateien werden nicht mehr erkannt. Ksign selbst zeigte dafür nur noch eine Fehlermeldung.
 
+### Neue Oberfläche
+
+Aufbau und Aussehen folgen der Mac-App. Die gemeinsamen Bausteine liegen in `Sign/Views/Design/`.
+
+- Fünf Bereiche: **Signieren** (importierte Apps), **Apps** (signierte Apps), **Store** (alle Quellen), **Bibliothek** (Zertifikate, Tweaks, Downloads, Dateien) und **Einstellungen**. Auf dem iPad stehen Bibliothek und Quellen in der Seitenleiste.
+- Signieren ist eine Seite in der Farbe des App-Icons: bearbeiten, signieren, installieren. Die Leiste mit Zertifikat und Knopf bleibt immer sichtbar.
+- Beim Installieren erscheint nur die Frage von iOS, ohne Browser. Lässt iOS das mit dem verwendeten Zertifikat nicht zu, öffnet sich wie früher eine Safari-Seite.
+- Mehrere Apps werden nacheinander signiert, mit einem Status pro App.
+- Tweaks liegen in einer eigenen Bibliothek und lassen sich beim Signieren einschalten.
+- Neue Texte gibt es auf Deutsch und Englisch. Andere Sprachen zeigen sie auf Englisch.
+
+- Aktionen für einen Eintrag liegen im Kontextmenü (gedrückt halten), es gibt keine Knöpfe mit drei Punkten.
+- Die Dateien-App und **Bibliothek → Dateien** zeigen IPA-Dateien als normales iOS-Dokument mit dem Icon der enthaltenen App. Das macht die Quick-Look-Erweiterung `Thumbnail`. Sie benutzt den Code der Mac-App in `../mac/Thumbnail/`, ihre `Info.plist` liegt in `Thumbnail/`. Wird Sign ohne App-Erweiterungen signiert, bleibt das Sign-Icon auf dem Dokument.
+- Der Store merkt sich, welche Version einer App schon geladen ist, und zeigt dann **Signieren** statt **Laden**. Die Herkunft steht in `Imported.source`.
+
+### Kopplung mit dem Mac
+
+- **Einstellungen → Abgleich** koppelt die App mit Sign auf dem Mac und hält Zertifikate und Quellen auf beiden gleich ([`docs/pairing.md`](../docs/pairing.md)). Dafür gibt es einen QR-Scanner (Kamera-Berechtigung) und den Link `sign://pair`.
+- Der Mac teilt der App die UDID des Geräts mit. Damit wählt sie immer ein Zertifikat aus, das auf diesem Gerät funktioniert.
+- Neu ist das Paket `../sync`, das auch die Mac-App benutzt. Ohne diesen Ordner und `../mac/Thumbnail` lässt sich die App nicht bauen, beide gehören also zum Quellcode, den man bei einer Weitergabe anbieten muss.
+- **Alles zurücksetzen** löst zuerst die Kopplung, damit nichts auf dem Mac gelöscht wird.
+
+### Behobene Fehler
+
+- Die Einstellungen zeigten „Semi-lokal“, der Installationsserver benutzte aber „Voll lokal“.
+- „Voll lokal“ benutzte den Platzhalter `*.backloop.dev` als Adresse. Die Installation klappt damit erst wieder, wenn backloop.dev das am 29.10.2026 abgelaufene Zertifikat erneuert.
+- Beim Hinzufügen oder Löschen eines Zertifikats wechselte das ausgewählte.
+- Beim Signieren mehrerer Apps schloss sich das Fenster nach der ersten.
+- Fehler beim Installieren mehrerer Apps wurden nicht angezeigt.
+- Profile für alle Geräte (`ProvisionsAllDevices`) wurden nicht als solche erkannt.
+- `Zsign`: Die Prüfung auf widerrufene Zertifikate las einen nicht gesetzten Zeiger.
+
 In den Dateiköpfen stehen weiter Ksign und Feather, damit die Herkunft erkennbar bleibt.

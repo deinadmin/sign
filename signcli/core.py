@@ -1,11 +1,12 @@
 """What the terminal UI and the Mac app have in common."""
 import glob
+import hashlib
 import os
 import re
 import shutil
 
 from . import ipa
-from .paths import SIGNED, load_state
+from .paths import BASE, SIGNED, SUPPORT, SignError, load_state, workdir
 
 
 def build(app, opt, identity, tmp, step):
@@ -16,15 +17,24 @@ def build(app, opt, identity, tmp, step):
     folder = ipa.find_app(work)
     step("Applying changes" + (" and tweaks" if opt.tweaks else ""))
     warnings = ipa.modify(folder, app, opt, tmp)
-    step("Signing with " + identity.key.name)
-    output = ipa.output_path(opt.name, opt.version)
+    # Apps without a certificate get another name, so they never replace one that can be installed.
+    note = {"adhoc": "ad hoc", "none": "unsigned"}.get(opt.signature, "")
+    output = ipa.output_path(opt.name, opt.version, note)
     partial = os.path.join(tmp, "signed.ipa")
-    ipa.sign(folder, identity, opt.bundle_id, partial, tmp)
+    if opt.signature == "none":
+        step("Saving")
+        ipa.pack(folder, partial)
+    else:
+        signer = identity if opt.signature == "certificate" else None
+        step("Signing with " + signer.key.name if signer else "Signing without a certificate")
+        ipa.sign(folder, signer, opt.bundle_id, partial, tmp, opt.entitlements, opt.no_profile)
     shutil.move(partial, output)
     return folder, output, warnings
 
 
 def check_field(attr, value):
+    if value not in ipa.CHOICES.get(attr, (value,)):
+        return "Unknown value for %s: %s" % (attr, value)
     if attr == "name" and not value:
         return "The name cannot be empty."
     if attr == "bundle_id" and not re.fullmatch(r"[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+", value):
@@ -52,3 +62,28 @@ def recent_ipas(scan=True):
 
 def signed_files():
     return sorted(glob.glob(os.path.join(glob.escape(SIGNED), "*.ipa")), key=lambda p: -os.path.getmtime(p))
+
+
+def companion(identity):
+    """Path of the iPhone app that comes with Sign, signed with `identity`. Kept until one of them changes."""
+    source = next((p for p in (os.path.join(BASE, "Sign.ipa"), os.path.join(BASE, "ios", "build", "Sign.ipa")) if os.path.isfile(p)), None)
+    if not source:
+        raise SignError("This copy of Sign does not include the iPhone app. Build it with `make ios`.")
+    with open(source, "rb") as f:
+        name = hashlib.sha256(f.read() + (identity.key.digest + identity.profile.digest).encode()).hexdigest()[:24] + ".ipa"
+    folder = os.path.join(SUPPORT, "companion")
+    output = os.path.join(folder, name)
+    if not os.path.isfile(output):
+        tmp = workdir()
+        try:
+            work = os.path.join(tmp, "app")
+            os.makedirs(work)
+            ipa.unpack(source, work)
+            partial = os.path.join(tmp, "signed.ipa")
+            ipa.sign(ipa.find_app(work), identity, ipa.App(source).bundle_id, partial, tmp)
+            shutil.rmtree(folder, ignore_errors=True)  # older versions
+            os.makedirs(folder)
+            shutil.move(partial, output)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+    return output

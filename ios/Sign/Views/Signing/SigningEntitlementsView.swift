@@ -19,8 +19,8 @@ struct SigningEntitlementsView: View {
 		NBList(.localized("Entitlements")) {
 			if let ent = bindingValue {
 				Text(ent.lastPathComponent)
-					.swipeActions() {
-						Button(.localized("Delete")) {
+					.swipeActions {
+						DeleteButton {
 							FileManager.default.deleteStored(ent) { _ in
 								bindingValue = nil
 							}

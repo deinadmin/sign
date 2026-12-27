@@ -97,6 +97,7 @@ struct TrustLabel: View {
 /// QR code with round modules, always dark on white so that every camera reads it.
 struct QRCode: View {
     let rows: [String]
+    var label = "QR code to install the app"
 
     var body: some View {
         Canvas { context, size in
@@ -121,7 +122,7 @@ struct QRCode: View {
             context.fill(dots, with: .color(.black))
         }
         .aspectRatio(1, contentMode: .fit)
-        .accessibilityLabel("QR code to install the app")
+        .accessibilityLabel(label)
     }
 }
 
@@ -140,6 +141,18 @@ struct EmptyState: View {
 }
 
 extension View {
+    /// An even blur behind the whole toolbar. It stays where it is while pages move below it.
+    func titleBar() -> some View {
+        scrollEdgeEffectHidden(for: .top)
+            .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+            .overlay(alignment: .top) {
+                Color.clear.frame(height: 0)
+                    .background(alignment: .bottom) { Divider().opacity(0.6) }
+                    .background(.regularMaterial, ignoresSafeAreaEdges: .top)
+                    .allowsHitTesting(false)
+            }
+    }
+
     /// The main button of a screen.
     func prominent() -> some View { modifier(Prominent()) }
 

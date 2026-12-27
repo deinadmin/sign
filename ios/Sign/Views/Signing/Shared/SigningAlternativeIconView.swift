@@ -12,6 +12,7 @@ import NimbleViews
 struct SigningAlternativeIconView: View {
 	@Environment(\.dismiss) var dismiss
 	
+	@State private var _hasLoaded = false
 	@State private var _alternateIcons: [(name: String, path: String)] = []
 	
 	var app: AppInfoPresentable
@@ -30,6 +31,15 @@ struct SigningAlternativeIconView: View {
 				}
 				.disabled(!isModifing)
 			}
+			.overlay {
+				if _hasLoaded, _alternateIcons.isEmpty {
+					EmptyState(
+						title: .localized("No Other Icons"),
+						symbol: "square.grid.2x2",
+						text: .localized("This app comes with a single icon.")
+					)
+				}
+			}
 			.onAppear(perform: _loadAlternateIcons)
 			.toolbar {
 				if isModifing {
@@ -47,11 +57,11 @@ extension SigningAlternativeIconView {
 		HStack(spacing: 12) {
 			if let image = _iconUrl(icon.path) {
 				Image(uiImage: image)
-					.appIconStyle(size: 32)
+					.appIconStyle(size: 44)
 			}
 			
 			Text(icon.name)
-				.font(.headline)
+				.fontWeight(.medium)
 				.foregroundColor(.primary)
 		}
 		.padding(.vertical, 4)
@@ -66,6 +76,7 @@ extension SigningAlternativeIconView {
 	}
 	
 	private func _loadAlternateIcons() {
+		defer { _hasLoaded = true }
 		guard let appDirectory = Storage.shared.getAppDirectory(for: app) else { return }
 		
 		let infoPlistPath = appDirectory.appendingPathComponent("Info.plist")

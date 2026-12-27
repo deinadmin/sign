@@ -8,66 +8,37 @@
 import SwiftUI
 import IDeviceSwift
 
+/// The icon with a ring around it that fills up during the installation.
 struct InstallProgressView: View {
-	@State private var _isPulsing = false
-	
 	var app: AppInfoPresentable
 	@ObservedObject var viewModel: InstallerStatusViewModel
+	var size: CGFloat = 88
+	
+	private var _isBroken: Bool {
+		if case .broken = viewModel.status { true } else { false }
+	}
 	
 	var body: some View {
-		VStack(spacing: 12) {
-			_appIcon()
-				.scaleEffect(_isPulsing ? 0.85 : 0.81)
-				.animation(
-					.easeInOut(duration: 1.0).repeatForever(autoreverses: true),
-					value: _isPulsing
+		FRAppIconView(app: app, size: size)
+			.overlay {
+				ProgressOutline(
+					progress: viewModel.isCompleted ? 1 : viewModel.overallProgress,
+					size: size * 1.18,
+					lineWidth: max(2, size * 0.035)
 				)
-				.onAppear { _isPulsing = true }
-		}
-	}
-	
-	@ViewBuilder
-	private func _appIcon() -> some View {
-		ZStack {
-			FRAppIconView(app: app)
-				.opacity(_isPulsing ? 0.2 : 0.2)
-				.frame(width: 54, height: 54)
-				.foregroundStyle(Color.black)
-			
-			FRAppIconView(app: app)
-				.frame(width: 54, height: 54)
-				.mask(
-					ZStack {
-						Circle().strokeBorder(Color.white, lineWidth: 4.5)
-						PieShape(progress: viewModel.overallProgress)
-							.scaleEffect(viewModel.isCompleted ? 2.2 : 1)
-							.animation(.smooth, value: viewModel.isCompleted)
-					}
-				)
-				.animation(.smooth, value: viewModel.overallProgress)
-		}
-	}
-	
-	struct PieShape: Shape {
-		var progress: Double
-		
-		func path(in rect: CGRect) -> Path {
-			var path = Path()
-			let center = CGPoint(x: rect.midX, y: rect.midY)
-			let radius = min(rect.width, rect.height) / 2
-			let startAngle = Angle(degrees: -90)
-			let endAngle = Angle(degrees: -90 + progress * 360)
-			
-			path.move(to: center)
-			path.addArc(center: center, radius: radius, startAngle: startAngle, endAngle: endAngle, clockwise: false)
-			path.closeSubpath()
-			
-			return path
-		}
-		
-		var animatableData: Double {
-			get { progress }
-			set { progress = newValue }
-		}
+				.opacity(viewModel.isCompleted || _isBroken ? 0 : 1)
+			}
+			.overlay(alignment: .bottomTrailing) {
+				if viewModel.isCompleted || _isBroken {
+					Image(systemName: _isBroken ? "exclamationmark.circle.fill" : "checkmark.circle.fill")
+						.font(.system(size: size * 0.32))
+						.symbolRenderingMode(.palette)
+						.foregroundStyle(.white, _isBroken ? .red : .green)
+						.offset(x: size * 0.1, y: size * 0.1)
+						.transition(.scale.combined(with: .opacity))
+				}
+			}
+			.animation(.smooth, value: viewModel.isCompleted)
+			.animation(.smooth, value: _isBroken)
 	}
 }

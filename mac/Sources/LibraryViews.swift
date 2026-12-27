@@ -33,10 +33,15 @@ struct SignedAppsView: View {
                 Text(detail(app)).font(.callout).foregroundStyle(.secondary)
             }
             Spacer()
-            Button("Install") { store.install(app) }
-                .buttonStyle(.glass)
-                .pill()
-                .accessibilityLabel("Install \(app.name)")
+            if app.installable == false {
+                Text("No certificate").font(.callout).foregroundStyle(.tertiary)
+                    .help("Saved without a certificate, so iOS does not install it.")
+            } else {
+                Button("Install") { store.install(app) }
+                    .prominent()
+                    .pill()
+                    .accessibilityLabel("Install \(app.name)")
+            }
             MoreMenu {
                 Button("Show in Finder", systemImage: "folder") { store.reveal(app.path) }
                 Button("Move to Trash…", systemImage: "trash", role: .destructive) { deleting = app }

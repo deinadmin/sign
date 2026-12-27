@@ -14,7 +14,6 @@ struct DownloaderView: View {
     @StateObject private var downloadManager = IPADownloadManager()
     @StateObject private var libraryManager = DownloadManager.shared
     
-    @State private var selectedItem: DownloadItem?
     @State private var webViewURL: URL?
     @State private var shareItems: [Any] = []
     @State private var showDocumentPicker = false
@@ -31,10 +30,10 @@ struct DownloaderView: View {
     }
 
     var body: some View {
-        NBNavigationView(.localized("Downloads")) {
+        Group {
             List {
                 if !libraryManager.downloads.isEmpty || !downloadManager.activeItems.isEmpty {
-                    NBSection(.localized("Downloading"), secondary: (libraryManager.downloads.count + downloadManager.activeItems.count).description) {
+                    NBSection(.localized("Downloading")) {
                         ForEach(libraryManager.downloads) { download in
                             AppStoreDownloadItemRow(download: download)
                         }
@@ -50,44 +49,44 @@ struct DownloaderView: View {
                     }
                 }
                 
-                NBSection(.localized("Downloaded"), secondary: filteredDownloadItems.count.description) {
-                    ForEach(filteredDownloadItems) { item in
-                        DownloadItemRow(
-                            item: item,
-                            shareItems: $shareItems,
-                            importIpaToLibrary: { item in importIpaToLibrary(item) },
-                            exportToFiles: { item in exportToFiles(item) },
-                            deleteItem: { item in deleteItem(item) }
-                        )
-                    }
-                }
-            }
-            .listStyle(.plain)
-            .overlay {
-                if downloadManager.finishedItems.isEmpty && downloadManager.activeItems.isEmpty && libraryManager.downloads.isEmpty {
-                    if #available(iOS 17, *) {
-                        ContentUnavailableView {
-                            Label(.localized("No downloaded IPAs"), systemImage: "square.and.arrow.down.fill")
-                        } description: {
-                            Text(.localized("Get started by downloading your first IPA file."))
-                        } actions: {
-                            Button {
-                                _addDownload()
-                            } label: {
-                                Text("Add Download").bg()
-                            }
+                if !filteredDownloadItems.isEmpty {
+                    NBSection(.localized("Downloaded")) {
+                        ForEach(filteredDownloadItems) { item in
+                            DownloadItemRow(
+                                item: item,
+                                shareItems: $shareItems,
+                                importIpaToLibrary: { item in importIpaToLibrary(item) },
+                                exportToFiles: { item in exportToFiles(item) },
+                                deleteItem: { item in deleteItem(item) }
+                            )
                         }
                     }
                 }
             }
-            .searchable(text: $_searchText, placement: .platform())
+            .listStyle(.insetGrouped)
+            .scrollContentBackground(.hidden)
+            .background(Color(uiColor: .systemGroupedBackground))
+            .column()
+            .navigationTitle(.localized("Downloads"))
+            .overlay {
+                if downloadManager.finishedItems.isEmpty && downloadManager.activeItems.isEmpty && libraryManager.downloads.isEmpty {
+                    EmptyState(
+                        title: .localized("No Downloads"),
+                        symbol: "arrow.down.circle",
+                        text: .localized("Enter a link to an IPA file, or to a website that offers one.")
+                    ) {
+                        Button(.localized("Add Download…")) { _addDownload() }
+                            .prominent()
+                            .controlSize(.large)
+                    }
+                } else if !_searchText.isEmpty, filteredDownloadItems.isEmpty {
+                    EmptyState(title: .localized("No Results"), symbol: "magnifyingglass", text: _searchText)
+                }
+            }
+            .searchable(text: $_searchText)
             .toolbar {
-                NBToolbarButton(
-                    "Add",
-                    systemImage: "plus",
-                    placement: .topBarTrailing
-                ) {
-                   _addDownload()
+                BarItem(placement: .topBarTrailing) {
+                    Button(.localized("Add Download"), systemImage: "plus") { _addDownload() }
                 }
             }
             .onChange(of: libraryManager.downloads.count) { _ in
@@ -109,29 +108,6 @@ struct DownloaderView: View {
 
 // MARK: - Alert & Sheet Content
 private extension DownloaderView {
-    
-    @ViewBuilder
-    var actionSheetContent: some View {
-        if let selectedItem = selectedItem {
-            Button("Share") {
-                shareItem(selectedItem)
-            }
-            
-            Button("Import to Library") {
-                importIpaToLibrary(selectedItem)
-            }
-            
-            Button("Export to Files App") {
-                exportToFiles(selectedItem)
-            }
-            
-            Button("Delete", role: .destructive) {
-                deleteItem(selectedItem)
-            }
-            
-            Button("Cancel", role: .cancel) {}
-        }
-    }
     
     func webViewSheet(url: URL) -> some View {
         WebViewSheet(
@@ -160,15 +136,10 @@ private extension DownloaderView {
 private extension DownloaderView {
     func _addDownload() {
         UIAlertController.showAlertWithTextBox(
-            title: .localized("Enter URL"),
-            message: .localized("""
-Enter the URL of the website containing the IPA file (Direct install/ITMS Services) or URL to the IPA file, supported: 
-- https://example.com
-- itms-services://?url=https://example.com
-- https://example.com/app.ipa
-"""),
+            title: .localized("Add Download"),
+            message: .localized("Enter a link to an IPA file, or to a website that offers one."),
             textFieldPlaceholder: .localized("https://example.com"),
-            submit: .localized("OK"),
+            submit: .localized("Open"),
             cancel: .localized("Cancel"),
             onSubmit: { url in
                 handleURLInput(url: url)

@@ -8,6 +8,7 @@ Closing stdin ends the process, the tunnel and all temporary files.
 """
 import base64
 import calendar
+import functools
 import json
 import os
 import shutil
@@ -20,11 +21,14 @@ from . import certs, core, devices, ipa, library, ota, tweaks
 from .paths import CERTS, SIGNED, TWEAKS, SignError, remember_ipa, trash, workdir
 from .vendor.qrcodegen import QrCode
 
+NO_PROFILE = "The app contains no provisioning profile. It only installs on devices that already have the profile."
+
 
 def b64(data):
     return base64.b64encode(data).decode() if data else None
 
 
+@functools.lru_cache(maxsize=4)
 def matrix(text):
     code = QrCode.encode_text(text, QrCode.Ecc.MEDIUM)
     n = range(code.get_size())
@@ -51,7 +55,10 @@ class Bridge:
         self.out, self.lock = out, threading.Lock()
         self.lib = None
         self.session = None
+        self.pairing = None
+        self.companions = {}  # installations of the iPhone app from the sidebar
         self.watch = None
+        self.awake = threading.Event()  # set while there is something to report
         self.last = {}
         self.busy = threading.Lock()  # one signing or unpacking job at a time
 
@@ -105,7 +112,7 @@ class Bridge:
             "id": self.identity_id(i), "name": i.key.name, "kind": i.profile.kind, "team": i.profile.team,
             "profileName": i.profile.name, "appID": i.profile.app_id, "expires": calendar.timegm(i.expires.timetuple()),
             "days": i.days, "problem": i.problem, "allDevices": i.profile.all_devices,
-            "devices": i.profile.devices or [], "path": i.key.path,
+            "devices": i.profile.devices or [], "path": i.key.path, "ppq": i.profile.ppq,
         } for i in lib.identities], "incomplete": [{
             "id": k.digest, "name": k.name, "locked": k.password is None, "path": k.path,
         } for k in lib.locked + lib.lonely]}
@@ -170,11 +177,12 @@ class Bridge:
         remember_ipa(path)
         return info
 
-    def do_ipa_sign(self, path, identity, options):
+    def do_ipa_contents(self, path):
+        found = ipa.App(path).contents()
+        return dict(found, icons=[dict(i, data=b64(i["data"])) for i in found["icons"]])
+
+    def do_ipa_sign(self, path, options, identity=None):
         with self.busy:
-            chosen = self.identity(identity)
-            if chosen.problem:
-                raise SignError("This certificate cannot be used: " + chosen.problem)
             app = ipa.App(path)
             opt = ipa.Options(app)
             for name, value in options.items():
@@ -184,6 +192,11 @@ class Bridge:
                 problem = core.check_field(name, getattr(opt, name))
                 if problem:
                     raise SignError(problem)
+            chosen = None
+            if opt.signature == "certificate":
+                chosen = self.identity(identity)
+                if chosen.problem:
+                    raise SignError("This certificate cannot be used: " + chosen.problem)
             tmp = workdir()
             try:
                 self.last.pop("progress", None)
@@ -192,32 +205,49 @@ class Bridge:
             except BaseException:
                 shutil.rmtree(tmp, ignore_errors=True)
                 raise
-            self.start(Session(folder, output, tmp, chosen.profile, signed))
-            return dict(signed, warnings=warnings, devices=chosen.profile.devices or [],
-                        allDevices=chosen.profile.all_devices)
+            result = dict(signed, warnings=warnings, installable=bool(chosen), note=NO_PROFILE if opt.no_profile else None,
+                          devices=chosen.profile.devices or [] if chosen else [],
+                          allDevices=bool(chosen and chosen.profile.all_devices), originalRemoved=False)
+            if chosen:
+                self.start(Session(folder, output, tmp, chosen.profile, signed))
+            else:
+                self.do_install_close()
+                shutil.rmtree(tmp, ignore_errors=True)
+            if opt.remove_original and not os.path.samefile(path, output):
+                try:
+                    trash(path)
+                    result["originalRemoved"] = True
+                except OSError as e:
+                    result["note"] = "The original IPA could not be moved to the Trash: %s" % e
+            return result
 
     def do_signed_list(self):
         out = []
         for path in core.signed_files():
             try:
-                out.append(dict(self.describe(ipa.App(path)), date=os.path.getmtime(path)))
+                app = ipa.App(path)
+                out.append(dict(self.describe(app), date=os.path.getmtime(path), installable=app.installable))
             except (SignError, OSError):
                 continue
         return {"folder": SIGNED, "items": out}
 
     def do_signed_open(self, path):
         with self.busy:
-            app, tmp = ipa.App(path), workdir()
+            app = ipa.App(path)
+            if not app.installable:
+                raise SignError("This app is not signed with a certificate, so it cannot be installed.")
+            tmp = workdir()
             try:
                 ipa.unpack(path, tmp)
                 folder = ipa.find_app(tmp)
-                profile = certs.Profile(os.path.join(folder, "embedded.mobileprovision"))
+                profile = certs.Profile(os.path.join(folder, "embedded.mobileprovision")) if app.profile else None
             except BaseException:
                 shutil.rmtree(tmp, ignore_errors=True)
                 raise
             info = self.describe(app)
             self.start(Session(folder, path, tmp, profile, info))
-            return dict(info, warnings=[], devices=profile.devices or [], allDevices=profile.all_devices)
+            return dict(info, warnings=[], installable=True, note=None if profile else NO_PROFILE, originalRemoved=False,
+                        devices=profile.devices or [] if profile else [], allDevices=not profile or profile.all_devices)
 
     def do_signed_delete(self, path):
         if path not in core.signed_files():
@@ -230,6 +260,7 @@ class Bridge:
         self.last.pop("link", None)
         self.last.pop("installs", None)
         self.session = session
+        self.awake.set()
 
     def do_install_link(self):
         """Open the link, or replace it with a new one."""
@@ -247,7 +278,7 @@ class Bridge:
         s = self.session
         if not s:
             raise SignError("No app is open.")
-        if not s.profile.allows(udid):
+        if s.profile and not s.profile.allows(udid):
             raise SignError("This device is not in the profile.")
         if udid not in s.jobs or s.jobs[udid].state != "running":
             s.jobs[udid] = devices.Install(udid, s.folder)
@@ -257,34 +288,113 @@ class Bridge:
         if s:
             s.close()
 
+    # -- pairing -----------------------------------------------------------
+    def companion(self, identity):
+        with self.busy:
+            return core.companion(self.identity(identity))
+
+    def do_companion_install(self, udid, identity):
+        """Install the iPhone app that comes with Sign."""
+        if not self.identity(identity).profile.allows(udid):
+            raise SignError("This device is not in the profile.")
+        path, tmp = self.companion(identity), workdir()
+        try:
+            ipa.unpack(path, tmp)
+            self.companions[udid] = devices.Install(udid, ipa.find_app(tmp), lambda: shutil.rmtree(tmp, ignore_errors=True))
+        except BaseException:
+            shutil.rmtree(tmp, ignore_errors=True)
+            raise
+        self.awake.set()
+
+    def do_pair_open(self, identity=None):
+        """Open the link that pairs an iPhone, or replace it with a new one. The page installs the iPhone app if it is missing."""
+        def prepare():
+            if not identity:
+                raise SignError("Add a certificate, and the page can also install Sign on your iPhone.")
+            return ipa.App(self.companion(identity))
+        if self.pairing:
+            self.pairing.restart()
+        else:
+            self.last.pop("pairing", None)
+            self.last.pop("pairing.hello", None)
+            self.pairing = ota.Pairing(prepare)
+            self.awake.set()
+
+    def do_pair_close(self):
+        p, self.pairing = self.pairing, None
+        if p:
+            p.close()
+
+    def do_pair_answer(self, hello, reply=None):
+        if self.pairing:
+            self.pairing.answer(base64.b64decode(hello), base64.b64decode(reply) if reply else None)
+
+    # -- sync --------------------------------------------------------------
+    def do_sync_certs(self):
+        """All certificates that work here, and the digests of all files."""
+        for path in certs._files():
+            with open(path, "rb"):  # a file that cannot be read must not look deleted
+                pass
+        lib = self.library(fresh=True)
+
+        def read(path):
+            with open(path, "rb") as f:
+                return b64(f.read())
+        return {"files": [item.digest[:16] for item in lib.keys + lib.profiles],
+                "items": [{"p12": read(i.key.path), "profile": read(i.profile.path), "password": i.key.password}
+                          for i in lib.identities]}
+
+    def do_sync_put(self, p12, profile, password, name=None):
+        with self.busy:
+            certs.put(base64.b64decode(p12), base64.b64decode(profile), password, name)
+            self.lib = None
+
+    def do_sync_secret(self, name, value=None):
+        """The secret all keys for sync come from. It lives in the keychain."""
+        account = "sync-" + name
+        if value:
+            certs._keychain_set(account, value)
+        stored = certs._keychain_get(account)
+        if value and stored != value:
+            raise SignError("The keychain did not keep the key for sync.")
+        return stored
+
     # -- live state ----------------------------------------------------------
     def do_devices_watch(self, on):
         if self.watch:
             self.watch.stop()
         self.watch = devices.Watcher() if on else None
+        self.awake.set()
 
     def pulse(self):
-        """Turn the polled state of the worker threads into events."""
+        """Turn the polled state of the worker threads into events. Sleeps while there are none."""
         while True:
-            w, s = self.watch, self.session
+            self.awake.clear()
+            w, s, p = self.watch, self.session, self.pairing
+            jobs = {u: {"state": j.state, "detail": j.detail} for u, j in list(self.companions.items())}
+            if jobs:
+                self.event("companions", jobs)
+            if not (w or s or p or any(j["state"] == "running" for j in jobs.values())):
+                self.awake.wait()
+                continue
             if w and w.loaded:
                 self.event("devices", {"error": w.error, "items": [
-                    {"id": d.udid, "name": d.name, "model": d.model, "os": d.os, "online": d.online, "link": d.link}
+                    {"id": d.udid, "name": d.name, "model": d.model, "type": d.type, "os": d.os, "online": d.online, "link": d.link}
                     for d in w.devices]})
             if s and s.server:
-                v = s.server
-                url = v.url
-                self.event("link", {"status": v.status, "url": url, "error": v.error, "activity": v.activity,
-                                    "progress": round(v.sent / max(1, v.total), 2),
-                                    "code": self.code(url) if url else None})
+                self.event("link", self.link(s.server))
             if s:
                 self.event("installs", {u: {"state": j.state, "detail": j.detail} for u, j in list(s.jobs.items())})
-            time.sleep(0.15)
+            if p:
+                self.event("pairing", dict(self.link(p), note=p.note))
+                self.event("pairing.hello", {"hello": b64(p.guest) if p.reply is None else None, "link": p.link})
+            self.awake.wait(0.15 if s or p else 0.5)
 
-    def code(self, url):
-        if self.last.get("_code", (None,))[0] != url:
-            self.last["_code"] = (url, matrix(url))
-        return self.last["_code"][1]
+    @staticmethod
+    def link(server):
+        url = server.link
+        return {"status": server.status, "url": url, "error": server.error, "activity": server.activity,
+                "progress": round(server.sent / max(1, server.total), 2), "code": matrix(url) if url else None}
 
 
 def main():
@@ -303,6 +413,9 @@ def main():
     finally:
         with bridge.busy:  # let a running job finish, so its files can be removed
             bridge.do_install_close()
+            bridge.do_pair_close()
+            for job in bridge.companions.values():
+                job.cancel()
 
 
 if __name__ == "__main__":

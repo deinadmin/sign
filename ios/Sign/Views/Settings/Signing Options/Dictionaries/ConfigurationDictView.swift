@@ -19,7 +19,7 @@ struct ConfigurationDictView: View {
 	var body: some View {
 		NBList(title, type: .list) {
 			ForEach(dataDict.sorted(by: { $0.key < $1.key }), id: \.key) { key, value in
-				Section(key) {
+				NBSection(key) {
 					Text(value).swipeActions(edge: .trailing) {
 						_actions(key: key)
 					}
@@ -45,10 +45,8 @@ struct ConfigurationDictView: View {
 extension ConfigurationDictView {
 	@ViewBuilder
 	private func _actions(key: String) -> some View {
-		Button(role: .destructive) {
+		DeleteButton {
 			dataDict.removeValue(forKey: key)
-		} label: {
-			Label(.localized("Delete"), systemImage: "trash")
 		}
 	}
 }

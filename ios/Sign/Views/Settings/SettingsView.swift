@@ -6,112 +6,105 @@
 //
 
 import SwiftUI
+import CoreData
 import NimbleViews
 
 // MARK: - View
 struct SettingsView: View {
-    @AppStorage("sign.selectedCert") private var _storedSelectedCert: Int = 0
-    @FetchRequest(
-        entity: CertificatePair.entity(),
-        sortDescriptors: [NSSortDescriptor(keyPath: \CertificatePair.date, ascending: false)],
-        animation: .snappy
-    ) private var _certificates: FetchedResults<CertificatePair>
-    
-    private var selectedCertificate: CertificatePair? {
-        guard
-            _storedSelectedCert >= 0,
-            _storedSelectedCert < _certificates.count
-        else {
-            return nil
-        }
-        return _certificates[_storedSelectedCert]
-    }
-    
-    
-	// MARK: Body
-    var body: some View {
-		NBNavigationView(.localized("Settings")) {
-			Form {
-				_about()
-				
-				Section {
-					NavigationLink(destination: AppearanceView()) {
-                        Label(.localized("Appearance"), systemImage: "paintbrush")
-                    }
-				}
-                
-                NBSection(.localized("Certificates")) {
-                    
-                    if let cert = selectedCertificate {
-                        CertificatesCellView(cert: cert)
-                    } else {
-                        Text(.localized("No Certificate"))
-                            .font(.footnote)
-                            .foregroundColor(.disabled())
-                    }
-                    NavigationLink(destination: CertificatesView()) {
-                        Label(.localized("Certificates"), systemImage: "signature")
-                    }
-                 
-                } footer: {
-                    Text(.localized("Add and manage certificates used for signing applications."))
-                }
-				
-				NBSection(.localized("Features")) {
-                    NavigationLink(destination: LogsView(manager: LogsManager.shared)) {
-                        Label(.localized("Logs"), systemImage: "apple.terminal")
-                    }
-					NavigationLink(destination: AppFeaturesView()) {
-                        Label(.localized("App Features"), systemImage: "sparkles")
-                    }
-					NavigationLink(destination: ConfigurationView()) {
-                        Label(.localized("Signing Options"), systemImage: "gear")
-                    }
-					NavigationLink(destination: ArchiveView()) {
-                        Label(.localized("Archive & Extraction"), systemImage: "archivebox")
-                    }
-					NavigationLink(destination: InstallationView()) {
-                        Label(.localized("Installation"), systemImage: "server.rack")
-                    }
-				}
-				
-				_directories()
-                
-                Section {
-                    NavigationLink(destination: ResetView()) {
-                        Label(.localized("Reset"), systemImage: "trash")
-                    }
-                } footer: {
-                    Text("Reset the applications sources, certificates, apps, and general contents.")
-                }
+	@AppStorage("sign.selectedCert") private var _selected: Int = 0
+	@AppStorage("sign.installationMethod") private var _installationMethod: Int = 0
+	@ObservedObject private var _trust = CertificateTrust.shared
+	@ObservedObject private var _sync = SyncManager.shared
 
-            }
-        }
-    }
+	@FetchRequest(
+		entity: CertificatePair.entity(),
+		sortDescriptors: [NSSortDescriptor(keyPath: \CertificatePair.date, ascending: false)],
+		animation: .snappy
+	) private var _certificates: FetchedResults<CertificatePair>
+
+	private var _certificateName: String {
+		_certificates.indices.contains(_selected) ? _trust.name(of: _certificates[_selected]) : .localized("None")
+	}
+
+	// MARK: Body
+	var body: some View {
+		NavigationStack {
+			Form {
+				NBSection(.localized("Signing")) {
+					_link(.localized("Certificate"), symbol: "checkmark.seal", value: _certificateName) { CertificatesView() }
+					_link(.localized("Signing Options"), symbol: "slider.horizontal.3") { ConfigurationView() }
+					_link(
+						.localized("Installation"),
+						symbol: "arrow.down.app",
+						value: _installationMethod == 1 ? .localized("idevice") : .localized("Server")
+					) { InstallationView() }
+				}
+
+				Section {
+					_link(.localized("Sync"), symbol: "arrow.triangle.2.circlepath", value: _sync.mac ?? .localized("Off")) { SyncView() }
+				}
+
+				NBSection(.localized("App")) {
+					_link(.localized("Appearance"), symbol: "paintbrush") { AppearanceView() }
+					_link(.localized("Downloads & Background"), symbol: "arrow.down.circle") { AppFeaturesView() }
+					_link(.localized("Archive & Extraction"), symbol: "archivebox") { ArchiveView() }
+				}
+
+				NBSection(.localized("Data")) {
+					_link(.localized("Logs"), symbol: "text.alignleft") { LogsView(manager: LogsManager.shared) }
+					_folder(.localized("Open Documents"), url: URL.documentsDirectory)
+					_folder(.localized("Open Archives"), url: FileManager.default.archives)
+					_link(.localized("Reset"), symbol: "trash", color: .red) { ResetView() }
+				}
+
+				Section {
+					_link(.localized("About"), symbol: "info.circle", value: Bundle.main.version) { AboutView() }
+				}
+			}
+			.scrollContentBackground(.hidden)
+			.background(Color(uiColor: .systemGroupedBackground))
+			.column()
+			.navigationTitle(.localized("Settings"))
+		}
+	}
 }
 
 // MARK: - View extension
 extension SettingsView {
-	@ViewBuilder
-	private func _about() -> some View {
-		Section {
-			NavigationLink(destination: AboutView()) {
-				Label(.localized("About"), systemImage: "info.circle")
+	private func _link<Page: View>(
+		_ title: String,
+		symbol: String,
+		color: Color? = nil,
+		value: String = "",
+		@ViewBuilder page: @escaping () -> Page
+	) -> some View {
+		NavigationLink(destination: page) {
+			LabeledContent {
+				Text(value).lineLimit(1)
+			} label: {
+				Label {
+					Text(title)
+				} icon: {
+					Image(systemName: symbol).foregroundStyle(color.map { AnyShapeStyle($0) } ?? AnyShapeStyle(.tint))
+				}
 			}
 		}
 	}
-	
-	@ViewBuilder
-	private func _directories() -> some View {
-		NBSection(.localized("Misc")) {
-			Button(.localized("Open Documents"), systemImage: "folder") {
-				UIApplication.open(URL.documentsDirectory.toSharedDocumentsURL()!)
+
+	private func _folder(_ title: String, url: URL) -> some View {
+		Button {
+			if let url = url.toSharedDocumentsURL() { UIApplication.open(url) }
+		} label: {
+			HStack {
+				Label {
+					Text(title).foregroundStyle(Color.primary)
+				} icon: {
+					Image(systemName: "folder")
+				}
+				Spacer()
+				Image(systemName: "arrow.up.forward").font(.footnote.weight(.semibold)).foregroundStyle(Color.secondary.opacity(0.6))
 			}
-			Button(.localized("Open Archives"), systemImage: "folder") {
-				UIApplication.open(FileManager.default.archives.toSharedDocumentsURL()!)
-			}
-		} footer: {
-			Text(.localized("All of Sign's files except certificates are contained in the documents directory, here are some quick links to these."))
+			.contentShape(Rectangle())
 		}
 	}
 }

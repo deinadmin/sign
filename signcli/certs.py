@@ -13,7 +13,7 @@ from datetime import datetime
 from .paths import CERTS, LIBRARY, TOOLS, SignError, tool, trash, unique
 
 OPENSSL = "/usr/bin/openssl"  # LibreSSL: also reads old RC2 encrypted .p12 files
-SKIP = {"signcli", "tweaks", "signed", "tests", "bin", "ios", ".git"}
+SKIP = {"signcli", "tweaks", "signed", "downloads", "tests", "bin", "ios", ".git"}
 SERVICE = "sign-cli"
 
 
@@ -34,6 +34,7 @@ class Profile:
         self.app_id = self.entitlements.get("application-identifier", "?")
         self.devices = d.get("ProvisionedDevices")
         self.all_devices = bool(d.get("ProvisionsAllDevices"))
+        self.ppq = bool(d.get("PPQCheck"))  # Apple checks the bundle IDs of apps signed with it
         self.certs = [hashlib.sha1(bytes(c)).hexdigest() for c in d.get("DeveloperCertificates", [])]
 
     @property
@@ -212,6 +213,38 @@ def remove(key, profile=None):
     if len(others) <= 1:
         trash(key.path)
         forget(key)
+
+
+def put(p12, profile, password, name=None):
+    """Add a certificate that came from another device. Files that are already here are not written again."""
+    lib = Library()
+    digests = [hashlib.sha256(data).hexdigest() for data in (p12, profile)]
+    if any(i.key.digest == digests[0] and i.profile.digest == digests[1] for i in lib.identities):
+        return
+    known = {item.digest: item.path for item in lib.keys + lib.profiles}
+    label = re.sub(r"[/:\x00-\x1f]", "-", name or "").strip(". ")[:80] or "iPhone"
+    dest, files = None, []
+    try:
+        for data, digest, file in ((p12, digests[0], "certificate.p12"), (profile, digests[1], "profile.mobileprovision")):
+            if digest in known:
+                files.append(known[digest])
+                continue
+            if not dest:
+                dest = unique(os.path.join(CERTS, label))
+                os.makedirs(dest)
+            files.append(os.path.join(dest, file))
+            with os.fdopen(os.open(files[-1], os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as f:
+                f.write(data)
+        key, parsed = Key(files[0]), Profile(files[1])
+        if key.password is None and not key.unlock(password):
+            raise SignError("The password does not fit.")
+        if key.sha1 not in parsed.certs:
+            raise SignError("The profile belongs to another certificate.")
+        key.remember()
+    except (SignError, OSError, KeyError, ValueError):
+        if dest:
+            shutil.rmtree(dest, ignore_errors=True)  # only has what was written here
+        raise
 
 
 def revocation(profile):

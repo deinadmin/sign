@@ -11,15 +11,27 @@ import Zsign
 
 // MARK: - View
 struct LibraryInfoView: View {
+	@Environment(\.dismiss) private var dismiss
 	var app: AppInfoPresentable
 	
 	// MARK: Body
     var body: some View {
-		NBNavigationView(app.name ?? "", displayMode: .inline) {
+		NBNavigationView("", displayMode: .inline) {
 			List {
 				Section {} header: {
-					FRAppIconView(app: app)
-						.frame(maxWidth: .infinity, alignment: .center)
+					VStack(spacing: 4) {
+						FRAppIconView(app: app, size: 96)
+							.padding(.bottom, 10)
+						Text(app.name ?? .localized("Unknown"))
+							.font(.title2.weight(.semibold))
+							.foregroundStyle(Color.primary)
+							.multilineTextAlignment(.center)
+						Text([app.isSigned ? .localized("Signed") : .localized("Imported"), app.date?.relativeText ?? ""].dotted)
+							.font(.callout)
+							.foregroundStyle(Color.secondary)
+					}
+					.textCase(nil)
+					.frame(maxWidth: .infinity, alignment: .center)
 				}
 				
 				_infoSection(for: app)
@@ -29,14 +41,22 @@ struct LibraryInfoView: View {
 				
 				Section {
 					Button(.localized("Open App Files"), systemImage: "folder") {
-						UIApplication.open(Storage.shared.getUuidDirectory(for: app)!.toSharedDocumentsURL()!)
+						if let url = Storage.shared.getUuidDirectory(for: app)?.toSharedDocumentsURL() {
+							UIApplication.open(url)
+						}
 					}
 				}
 			}
+			.scrollContentBackground(.hidden)
+			.column(640)
+			.background { Ambience(image: AppIcons.image(for: app)) }
 			.toolbar {
-				NBToolbarButton(role: .close)
+				BarItem(placement: .cancellationAction) {
+					Button(.localized("Close"), systemImage: "xmark") { dismiss() }
+				}
 			}
 		}
+		.accent(AppIcons.image(for: app).flatMap { Color(icon: $0) })
     }
 }
 
@@ -45,20 +65,16 @@ extension LibraryInfoView {
 	@ViewBuilder
 	private func _infoSection(for app: AppInfoPresentable) -> some View {
 		NBSection(.localized("Info")) {
-			if let name = app.name {
-				_infoCell(.localized("Name"), desc: name)
-			}
-			
 			if let ver = app.version {
 				_infoCell(.localized("Version"), desc: ver)
 			}
 			
 			if let id = app.identifier {
-				_infoCell(.localized("Identifier"), desc: id)
+				_infoCell(.localized("Bundle ID"), desc: id)
 			}
 			
 			if let date = app.date {
-				_infoCell(.localized("Date Added"), desc: date.formatted())
+				_infoCell(.localized("Date Added"), desc: date.formatted(date: .abbreviated, time: .shortened))
 			}
 		}
 	}
@@ -67,9 +83,10 @@ extension LibraryInfoView {
 	private func _certSection(for app: AppInfoPresentable) -> some View {
 		if let cert = Storage.shared.getCertificate(from: app) {
 			NBSection(.localized("Certificate")) {
-				CertificatesCellView(
-					cert: cert
-				)
+				CertificatesCellView(cert: cert)
+				if let expiration = cert.expirationText {
+					_infoCell(.localized("Expires"), desc: expiration)
+				}
 			}
 		}
 	}
@@ -98,7 +115,7 @@ extension LibraryInfoView {
 	@ViewBuilder
 	private func _infoCell(_ title: String, desc: String) -> some View {
 		LabeledContent(title) {
-			Text(desc)
+			Text(desc).textSelection(.enabled)
 		}
 	}
 }

@@ -13,7 +13,7 @@ struct AppFeaturesView: View {
     @StateObject private var _optionsManager = OptionsManager.shared
     
     var body: some View {
-        NBList(.localized("App Features")) {
+        NBList(.localized("Downloads & Background")) {
             Section {
                 Toggle(isOn: $_optionsManager.options.backgroundAudio) {
                     Label(.localized("Keep app running in background"), systemImage: "arrow.trianglehead.2.clockwise")
@@ -40,10 +40,10 @@ struct AppFeaturesView: View {
             }
             Section {
                 Toggle(isOn: $_optionsManager.options.saveAppStoreDownloadsToDownloadsFolder) {
-                    Label(.localized("Save App Store downloads to Downloads folder"), systemImage: "square.and.arrow.down.fill")
+                    Label(.localized("Keep downloaded IPA files"), systemImage: "square.and.arrow.down.fill")
                 }
             } footer: {
-                Text(.localized("This will save the App Store downloads to the Downloads folder, turning this off will help reduce disk usage."))
+                Text(.localized("IPA files from the store stay in the Downloads folder. Turn this off to save space."))
             }
         }
         .onChange(of: _optionsManager.options) { _ in

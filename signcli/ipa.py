@@ -6,11 +6,15 @@ import shutil
 import stat
 import subprocess
 import zipfile
+from xml.parsers.expat import ExpatError
 
 from . import tweaks
-from .macho import MachO
+from .macho import LOAD, REMOVED, UPWARD, MachO, _lc_string
 from .paths import SIGNED, SignError, tool
 
+CHOICES = {"appearance": ("", "Light", "Dark"), "liquid_glass": ("", "on", "off"),
+           "signature": ("certificate", "adhoc", "none"),
+           "inject_path": ("@rpath", "@executable_path"), "inject_folder": ("Frameworks", "")}
 ICON_SIZES = (("60x60@2x", 120), ("60x60@3x", 180), ("76x76@2x~ipad", 152), ("83.5x83.5@2x~ipad", 167))
 
 
@@ -30,7 +34,7 @@ class App:
         infos = [n for n in names if re.fullmatch(r"Payload/[^/]+\.app/Info\.plist", n)]
         if not infos:
             raise SignError("%s contains no app" % os.path.basename(self.path))
-        root = infos[0][:-len("Info.plist")]
+        self.root = root = infos[0][:-len("Info.plist")]
         self.info = info = plistlib.loads(z.read(infos[0]))
         self.executable = info.get("CFBundleExecutable", "")
         self.name = info.get("CFBundleDisplayName") or info.get("CFBundleName") or self.executable
@@ -45,6 +49,8 @@ class App:
         with z.open(root + self.executable) as f:
             slices = MachO(data=f.read(1 << 20)).slices if self.executable else []
         self.encrypted = any(s.encrypted for s in slices)
+        self.dylibs = next((s for s in slices if s.is_arm64), slices[0]).dylibs if slices else []
+        self.sealed = root + "_CodeSignature/CodeResources" in names
         self.profile = None
         if root + "embedded.mobileprovision" in names:
             self.profile = z.read(root + "embedded.mobileprovision")
@@ -59,6 +65,33 @@ class App:
         return z.read(max(found, key=lambda n: z.getinfo(n).file_size)) if found else None
 
 
+    def contents(self):
+        """What can be removed from the app, and the other icons it comes with."""
+        with zipfile.ZipFile(self.path) as z:
+            names = {n[len(self.root):]: n for n in z.namelist() if n.startswith(self.root)}
+            inside = {f: sorted({"/".join(n.split("/")[:2]) for n in names if n.startswith(f + "/") and n != f + "/"},
+                                key=str.lower) for f in ("Frameworks", "PlugIns", "Extensions")}
+            icons = []
+            for name, icon in sorted(self.info.get("CFBundleIcons", {}).get("CFBundleAlternateIcons", {}).items()):
+                bases = "|".join(re.escape(re.sub(r"\.png$", "", f)) for f in icon.get("CFBundleIconFiles", []))
+                files = [n for n in names if re.fullmatch(r"(%s)(@\dx)?(~\w+)?\.png" % bases, n)] if bases else []
+                if files:
+                    best = max(files, key=lambda n: z.getinfo(names[n]).file_size)
+                    icons.append({"name": name, "file": best, "data": z.read(names[best])})
+        own = [d for d in self.dylibs if d.startswith("@") and not d.endswith(REMOVED)]
+        return {"dylibs": own, "systemDylibs": sum(not d.startswith("@") for d in self.dylibs),
+                "frameworks": inside["Frameworks"], "plugins": inside["PlugIns"] + inside["Extensions"], "icons": icons}
+
+    @property
+    def installable(self):
+        """False if it was saved without a signature, or signed without a certificate."""
+        if self.profile or not self.sealed:
+            return bool(self.profile)
+        with zipfile.ZipFile(self.path) as z:
+            data = z.read(self.root + self.executable)
+        return any(s.certified(data) for s in MachO(data=data).slices)
+
+
 class Options:
     def __init__(self, app):
         self.name, self.bundle_id = app.name, app.bundle_id
@@ -68,6 +101,18 @@ class Options:
         self.no_extensions = self.no_watch = False
         self.any_device = True
         self.file_sharing = self.promotion = False
+        self.icon_file = None         # one of the icons in the app, instead of `icon`
+        self.appearance = ""          # "Light" or "Dark"
+        self.document_browser = self.game_mode = self.fullscreen = self.no_url_schemes = False
+        self.liquid_glass = ""        # "on" or "off"
+        self.remove_dylibs = []       # load commands of the main executable
+        self.remove_files = []        # paths inside the app
+        self.ellekit = False
+        self.inject_path, self.inject_folder, self.inject_extensions = "@rpath", "Frameworks", False
+        self.signature = "certificate"  # "adhoc", or "none" to only save the changes
+        self.no_profile = False
+        self.entitlements = None
+        self.remove_original = False  # only the Mac app does this
 
 
 def unpack(path, dest):
@@ -164,8 +209,52 @@ def _set_icon(app, image):
     _edit_plist(os.path.join(app, "Info.plist"), edit)
 
 
+def _inside(app, path):
+    full = os.path.normpath(os.path.join(app, path))
+    if not full.startswith(app + os.sep):
+        raise SignError("Not a file in the app: " + path)
+    return full
+
+
+def _delete(path):
+    if os.path.isdir(path) and not os.path.islink(path):
+        shutil.rmtree(path)
+    elif os.path.lexists(path):
+        os.remove(path)
+
+
+def _edit_executable(app, source, opt):
+    """Returns warnings about removed files that the app still needs."""
+    main = MachO(os.path.join(app, source.executable))
+    for s in main.slices:
+        s.unlink(opt.remove_dylibs)
+        if opt.liquid_glass == "on":
+            s.raise_sdk(26)
+    main.save()
+    gone = {os.path.basename(f) for f in opt.remove_files}
+    refs = [_lc_string(d, 8) for s in main.slices for cmd, d in s.cmds if cmd in (LOAD, UPWARD)]
+    needed = {n for ref in refs if ref.startswith("@") for n in ref.split("/") if n in gone}
+    return ["The app still loads %s, which you removed" % n for n in sorted(needed)]
+
+
+def _strip(app):
+    """Remove signatures and profiles."""
+    for folder, dirs, names in os.walk(app):
+        if "_CodeSignature" in dirs:
+            dirs.remove("_CodeSignature")
+            _delete(os.path.join(folder, "_CodeSignature"))
+        if "embedded.mobileprovision" in names:
+            os.remove(os.path.join(folder, "embedded.mobileprovision"))
+
+
 def modify(app, source, opt, tmp):
     """Apply all options to an unpacked app. Returns warnings."""
+    icon = opt.icon
+    if opt.icon_file and not icon:  # copied, because the files of the app may change
+        icon = os.path.join(tmp, "icon.png")
+        shutil.copyfile(_inside(app, opt.icon_file), icon)
+    for name in opt.remove_files:
+        _delete(_inside(app, name))
     for name in (["PlugIns", "Extensions"] if opt.no_extensions else []) + \
                 (["Watch", "com.apple.WatchPlaceholder"] if opt.no_watch else []) + ["SC_Info"]:
         shutil.rmtree(os.path.join(app, name), ignore_errors=True)
@@ -187,28 +276,77 @@ def modify(app, source, opt, tmp):
             d["UIFileSharingEnabled"] = d["LSSupportsOpeningDocumentsInPlace"] = True
         if opt.promotion:
             d["CADisableMinimumFrameDurationOnPhone"] = True
+        if opt.document_browser:
+            d["UISupportsDocumentBrowser"] = True
+        if opt.game_mode:
+            d["GCSupportsGameMode"] = True
+        if opt.fullscreen:
+            d["UIRequiresFullScreen"] = True
+        if opt.no_url_schemes:
+            d.pop("CFBundleURLTypes", None)
+        if opt.appearance:
+            d["UIUserInterfaceStyle"] = opt.appearance
+        if opt.liquid_glass == "on":
+            d.pop("UIDesignRequiresCompatibility", None)
+        elif opt.liquid_glass == "off":
+            d["UIDesignRequiresCompatibility"] = True
     _edit_plist(os.path.join(app, "Info.plist"), edit)
-    if opt.icon:
-        _set_icon(app, opt.icon)
-    return tweaks.inject(app, source.executable, opt.tweaks, tmp) if opt.tweaks else []
+    if icon:
+        _set_icon(app, icon)
+    warnings = []
+    if opt.remove_dylibs or opt.remove_files or opt.liquid_glass == "on":
+        warnings = _edit_executable(app, source, opt)
+    if opt.tweaks or opt.ellekit:
+        warnings += tweaks.inject(app, source.executable, opt.tweaks, tmp, opt.inject_path, opt.inject_folder,
+                                  opt.inject_extensions, opt.ellekit)
+    if opt.signature != "certificate" or opt.no_profile:
+        _strip(app)
+    return warnings
 
 
-def _entitlements(profile, bundle_id):
+def _entitlements(profile, bundle_id, custom=None):
     """Wildcard profiles need the real app ID filled in; others work as is."""
-    if not profile.app_id.endswith(".*"):
+    app_id = profile and re.sub(r"\*$", lambda _: bundle_id, profile.app_id)
+    if custom:
+        try:
+            with open(custom, "rb") as f:
+                ent = plistlib.load(f)
+        except (OSError, ValueError, plistlib.InvalidFileException, ExpatError):
+            ent = None
+        if not isinstance(ent, dict):
+            raise SignError("%s is not a file with entitlements" % os.path.basename(custom))
+        if profile:  # without them, iOS refuses the app
+            ent.setdefault("application-identifier", app_id)
+            if "com.apple.developer.team-identifier" in profile.entitlements:
+                ent.setdefault("com.apple.developer.team-identifier",
+                               profile.entitlements["com.apple.developer.team-identifier"])
+        return ent
+    if not profile or app_id == profile.app_id:
         return None
-    ent = dict(profile.entitlements)
-    ent["application-identifier"] = profile.app_id[:-1] + bundle_id
-    return ent
+    return dict(profile.entitlements, **{"application-identifier": app_id})
 
 
-def sign(app, identity, bundle_id, output, tmp):
+def pack(app, output):
+    """Make an IPA without signing it."""
+    payload = os.path.dirname(app)
+    r = subprocess.run(["/usr/bin/zip", "-qryX1", output, os.path.basename(payload)], cwd=os.path.dirname(payload),
+                       capture_output=True, text=True, errors="replace")
+    if r.returncode:
+        raise SignError("Cannot write the IPA: " + (r.stderr or r.stdout).strip()[-300:])
+
+
+def sign(app, identity, bundle_id, output, tmp, entitlements=None, no_profile=False):
+    """Without an identity, the app is signed ad hoc."""
     keys = os.path.join(tmp, "keys")
     os.makedirs(keys, mode=0o700)
     try:
-        key, cert = identity.key.export_pem(keys)
-        cmd = [tool("zsign"), "-f", "-z", "1", "-k", key, "-c", cert, "-m", identity.profile.path, "-o", output]
-        ent = _entitlements(identity.profile, bundle_id)
+        cmd = [tool("zsign"), "-f", "-z", "1", "-o", output]
+        if identity:
+            key, cert = identity.key.export_pem(keys)
+            cmd += ["-k", key, "-c", cert, "-m", identity.profile.path] + (["-R"] if no_profile else [])
+        else:
+            cmd.append("-a")
+        ent = _entitlements(identity and identity.profile, bundle_id, entitlements)
         if ent:
             path = os.path.join(tmp, "entitlements.plist")
             with open(path, "wb") as f:
@@ -223,7 +361,7 @@ def sign(app, identity, bundle_id, output, tmp):
         raise SignError("zsign failed: " + " ".join(errors)[:400])
 
 
-def output_path(name, version):
+def output_path(name, version, note=""):
     os.makedirs(SIGNED, exist_ok=True)
-    safe = re.sub(r"[^\w.\- ]+", "_", "%s %s" % (name, version)).strip(". ") or "app"
+    safe = re.sub(r"[^\w.\- ]+", "_", ("%s %s %s" % (name, version, note)).strip()).strip(". ") or "app"
     return os.path.join(SIGNED, safe + ".ipa")

@@ -2,274 +2,199 @@
 //  BulkSigningView.swift
 //  Ksign
 //
-//  Created by Nagata Asami on 11/9/25.
-//
 
 import SwiftUI
+import CoreData
 import NimbleViews
-import PhotosUI
 
-struct AppSignConfig: Identifiable {
-    var id: String? { app.uuid }
-    var app: AppInfoPresentable
-    var options: Options
-    var icon: UIImage?
-}
-
+// MARK: - View
+/// Signs several apps one after the other, all with the same certificate.
 struct BulkSigningView: View {
+	@Environment(\.dismiss) private var dismiss
+	@AppStorage("sign.selectedCert") private var _certificate: Int = 0
+
+	private struct Item: Identifiable {
+		let id: String
+		let app: AppInfoPresentable
+		let title: String
+		let icon: UIImage?
+		var options: Options
+		var status: Status = .waiting
+	}
+
+	private enum Status: Equatable {
+		case waiting, signing, done, failed(String)
+	}
+
+	@State private var _items: [Item]
+	@State private var _isSigning = false
+	@State private var _isDone = false
+
 	@FetchRequest(
 		entity: CertificatePair.entity(),
 		sortDescriptors: [NSSortDescriptor(keyPath: \CertificatePair.date, ascending: false)],
 		animation: .snappy
-	) private var certificates: FetchedResults<CertificatePair>
-	
-	private func _selectedCert() -> CertificatePair? {
-		guard certificates.indices.contains(_temporaryCertificate) else { return nil }
-		return certificates[_temporaryCertificate]
+	) private var _certificates: FetchedResults<CertificatePair>
+
+	private var _selectedCertificate: CertificatePair? {
+		_certificates.indices.contains(_certificate) ? _certificates[_certificate] : nil
 	}
-	
-	@StateObject private var _optionsManager = OptionsManager.shared
-	@State private var _configs: [AppSignConfig]
-	@State private var _temporaryCertificate: Int
-	@State private var _isAltPickerPresenting = false
-	@State private var _isFilePickerPresenting = false
-	@State private var _isImagePickerPresenting = false
-	@State private var _isSigning = false
-	@State private var _selectedPhoto: PhotosPickerItem? = nil
-	@State private var _editingConfigId: String?
-	
-	@Environment(\.dismiss) private var dismiss
-	var apps: [AppInfoPresentable]
 
 	init(apps: [AppInfoPresentable]) {
-		self.apps = apps
-		let storedCert = UserDefaults.standard.integer(forKey: "sign.selectedCert")
-		__temporaryCertificate = State(initialValue: storedCert)
-		
-		let defaultOptions = OptionsManager.shared.options
-		__configs = State(initialValue: apps.map { AppSignConfig(app: $0, options: defaultOptions, icon: nil) })
+		__items = State(initialValue: apps.map { app in
+			Item(
+				id: app.uuid ?? UUID().uuidString,
+				app: app,
+				title: app.name ?? .localized("Unknown"),
+				icon: AppIcons.image(for: app),
+				options: OptionsManager.shared.options
+			)
+		})
 	}
 
+	// MARK: Body
 	var body: some View {
-		NBNavigationView(.localized("Bulk Signing"), displayMode: .inline) {
+		NBNavigationView(.localized("Sign %lld Apps", arguments: _items.count), displayMode: .inline) {
 			Form {
-                _cert()
-				
-				ForEach($_configs) { $config in
-					Section {
-						_customizationOptions(for: $config)
-						_customizationProperties(for: $config)
-					}
-				}
-			}
-			.safeAreaInset(edge: .bottom) {
-				Button {
-					_start()
-				} label: {
-					NBSheetButton(title: .localized("Start Signing"))
-				}
-			}
-			.toolbar {
-				NBToolbarButton(role: .dismiss)
-				
-				NBToolbarButton(
-					.localized("Reset"),
-					style: .text,
-					placement: .topBarTrailing
-				) {
-					let defaultOptions = OptionsManager.shared.options
-					for i in _configs.indices {
-						_configs[i].options = defaultOptions
-						_configs[i].icon = nil
-					}
-				}
-			}
-			.sheet(isPresented: $_isAltPickerPresenting) {
-				if let id = _editingConfigId, let index = _configs.firstIndex(where: { $0.id == id }) {
-					let appBase = _configs[index].app
-					let iconBinding = Binding<UIImage?>(
-						get: { _configs[index].icon },
-						set: { _configs[index].icon = $0 }
-					)
-					SigningAlternativeIconView(app: appBase, appIcon: iconBinding, isModifing: .constant(true))
-				}
-			}
-			.sheet(isPresented: $_isFilePickerPresenting) {
-				FileImporterRepresentableView(
-					allowedContentTypes:  [.image],
-					onDocumentsPicked: { urls in
-						guard let selectedFileURL = urls.first else { return }
-						guard let id = _editingConfigId, let index = _configs.firstIndex(where: { $0.id == id }) else { return }
-						_configs[index].icon = UIImage.fromFile(selectedFileURL)?.resizeToSquare()
-					}
-				)
-			}
-			.photosPicker(isPresented: $_isImagePickerPresenting, selection: $_selectedPhoto)
-			.onChange(of: _selectedPhoto) { newValue in
-				guard let newValue else { return }
-				
-				Task { @MainActor in
-					if let data = try? await newValue.loadTransferable(type: Data.self),
-					   let image = UIImage(data: data)?.resizeToSquare() {
-						if let id = _editingConfigId, let index = _configs.firstIndex(where: { $0.id == id }) {
-							_configs[index].icon = image
+				Section {
+					ForEach($_items) { $item in
+						if _isSigning || _isDone {
+							_row(item)
+						} else {
+							NavigationLink { _editor($item) } label: { _row(item) }
 						}
 					}
+				} footer: {
+					if !_isSigning, !_isDone {
+						Text(.localized("Tap an app to change its name, tweaks or options."))
+					}
 				}
 			}
-			.disabled(_isSigning)
+			.scrollContentBackground(.hidden)
+			.background(Color(uiColor: .systemGroupedBackground))
+			.column(640)
+			.toolbar {
+				if !_isSigning {
+					NBToolbarButton(role: _isDone ? .close : .cancel)
+				}
+			}
+			.bottomBar {
+				if _isDone {
+					Button {
+						Router.shared.tab = .apps
+						dismiss()
+					} label: {
+						Text(.localized("Show Signed Apps")).fontWeight(.semibold).frame(maxWidth: .infinity)
+					}
+					.prominent()
+					.controlSize(.large)
+					.frame(maxWidth: 420)
+					.padding(.horizontal, 20)
+					.padding(.vertical, 12)
+				} else if !_isSigning {
+					SignBar(
+						needsCertificate: _items.contains { !$0.options.doAdhocSigning && !$0.options.onlyModify },
+						sign: { Task { await _sign() } }
+					)
+				}
+			}
 			.animation(.smooth, value: _isSigning)
+		}
+		.interactiveDismissDisabled(_isSigning)
+	}
+}
+
+// MARK: - Extension: View
+extension BulkSigningView {
+	private func _row(_ item: Item) -> some View {
+		HStack(spacing: 14) {
+			Group {
+				if let icon = item.icon {
+					Image(uiImage: icon).appIconStyle(size: 44)
+				} else {
+					Image("App_Unknown").appIconStyle(size: 44)
+				}
+			}
+			VStack(alignment: .leading, spacing: 2) {
+				Text(item.options.appName ?? item.title).fontWeight(.medium).lineLimit(1)
+				switch item.status {
+				case .waiting: EmptyView()
+				case .signing: Text(.localized("Signing…")).foregroundStyle(.secondary)
+				case .done: Text(.localized("Signed")).foregroundStyle(.secondary)
+				case .failed(let problem): Text(verbatim: problem).foregroundStyle(.red).lineLimit(3)
+				}
+			}
+			.frame(maxWidth: .infinity, alignment: .leading)
+			switch item.status {
+			case .waiting: EmptyView()
+			case .signing: ProgressView()
+			case .done: Image(systemName: "checkmark.circle.fill").font(.title3).foregroundStyle(.green)
+			case .failed: Image(systemName: "exclamationmark.circle.fill").font(.title3).foregroundStyle(.red)
+			}
+		}
+		.padding(.vertical, 4)
+	}
+
+	private func _editor(_ item: Binding<Item>) -> some View {
+		let app = item.wrappedValue.app
+		return Form {
+			Section {
+				_field(.localized("Name"), text: item.options.appName, original: app.name)
+				_field(.localized("Bundle ID"), text: item.options.appIdentifier, original: app.identifier)
+				_field(.localized("Version"), text: item.options.appVersion, original: app.version)
+			}
+			NBSection(.localized("Tweaks")) {
+				TweakToggles(options: item.options)
+			}
+			Section {
+				NavigationLink(.localized("Dylibs")) {
+					SigningDylibView(app: app, options: item.options.optional())
+				}
+				NavigationLink(.localized("Frameworks & PlugIns")) {
+					SigningFrameworksView(app: app, options: item.options.optional())
+				}
+			}
+			SigningOptionsView(options: item.options, temporaryOptions: OptionsManager.shared.options)
+		}
+		.navigationTitle(item.wrappedValue.title)
+		.navigationBarTitleDisplayMode(.inline)
+	}
+
+	private func _field(_ title: String, text: Binding<String?>, original: String?) -> some View {
+		LabeledContent(title) {
+			TextField(title, text: Binding(
+				get: { text.wrappedValue ?? "" },
+				set: { text.wrappedValue = $0.isEmpty || $0 == original ? nil : $0 }
+			), prompt: Text(verbatim: original ?? ""))
+			.multilineTextAlignment(.trailing)
+			.textInputAutocapitalization(.never)
+			.autocorrectionDisabled()
 		}
 	}
 }
 
+// MARK: - Extension: Actions
 extension BulkSigningView {
-	@ViewBuilder
-	private func _customizationOptions(for config: Binding<AppSignConfig>) -> some View {
-			Menu {
-				Button(.localized("Select Alternative Icon")) {
-					_editingConfigId = config.wrappedValue.id
-					_isAltPickerPresenting = true 
-				}
-				Button(.localized("Choose from Files")) {
-					_editingConfigId = config.wrappedValue.id
-					_isFilePickerPresenting = true 
-				}
-				Button(.localized("Choose from Photos")) {
-					_editingConfigId = config.wrappedValue.id
-					_isImagePickerPresenting = true 
-				}
-			} label: {
-				if let customIcon = config.icon.wrappedValue {
-					Image(uiImage: customIcon)
-						.resizable()
-						.frame(width: 55, height: 55)
-						.cornerRadius(12)
-				} else {
-					FRAppIconView(app: config.app.wrappedValue, size: 55)
-				}
-			}
-			_infoCell(.localized("Name"), desc: config.options.appName.wrappedValue ?? config.app.wrappedValue.name) {
-				SigningPropertiesView(
-					title: .localized("Name"),
-					initialValue: config.options.appName.wrappedValue ?? (config.app.wrappedValue.name ?? ""),
-					bindingValue: config.options.appName
-				)
-			}
-			_infoCell(.localized("Identifier"), desc: config.options.appIdentifier.wrappedValue ?? config.app.wrappedValue.identifier) {
-				SigningPropertiesView(
-					title: .localized("Identifier"),
-					initialValue: config.options.appIdentifier.wrappedValue ?? (config.app.wrappedValue.identifier ?? ""),
-					bindingValue: config.options.appIdentifier
-				)
-			}
-			_infoCell(.localized("Version"), desc: config.options.appVersion.wrappedValue ?? config.app.wrappedValue.version) {
-				SigningPropertiesView(
-					title: .localized("Version"),
-					initialValue: config.options.appVersion.wrappedValue ?? (config.app.wrappedValue.version ?? ""),
-					bindingValue: config.options.appVersion
-				)
-			}
-	}
-	
-
-	@ViewBuilder
-	private func _cert() -> some View {
-		NBSection(.localized("Signing")) {
-			if let cert = _selectedCert() {
-				NavigationLink {
-					CertificatesView(selectedCert: $_temporaryCertificate)
-				} label: {
-					CertificatesCellView(
-						cert: cert
-					)
-				}
-			}
-		}
-	}
-	
-	@ViewBuilder
-	private func _customizationProperties(for config: Binding<AppSignConfig>) -> some View {
-			DisclosureGroup(.localized("Modify")) {
-				NavigationLink(.localized("Existing Dylibs")) {
-					SigningDylibView(
-						app: config.app.wrappedValue,
-						options: config.options.optional()
-					)
-				}
-				
-				NavigationLink(String.localized("Frameworks & PlugIns")) {
-					SigningFrameworksView(
-						app: config.app.wrappedValue,
-						options: config.options.optional()
-					)
-				}
-				#if NIGHTLY || DEBUG
-				NavigationLink(String.localized("Entitlements")) {
-					SigningEntitlementsView(
-						bindingValue: config.options.appEntitlementsFile
-					)
-				}
-				#endif
-				NavigationLink(String.localized("Tweaks")) {
-					SigningTweaksView(
-						options: config.options
-					)
-				}
-			}
-			
-			NavigationLink(String.localized("Properties")) {
-				Form { SigningOptionsView(
-					options: config.options,
-					temporaryOptions: _optionsManager.options
-				)}
-			.navigationTitle(.localized("Properties"))
-		}
-	}
-
-	@ViewBuilder
-	private func _infoCell<V: View>(_ title: String, desc: String?, @ViewBuilder destination: () -> V) -> some View {
-		NavigationLink {
-			destination()
-		} label: {
-			LabeledContent(title) {
-				Text(desc ?? .localized("Unknown"))
-			}
-		}
-	}
-
-	private func _start() {
-		let canSign = _selectedCert() != nil || _configs.allSatisfy { $0.options.doAdhocSigning || $0.options.onlyModify }
-		guard canSign else {
-			UIAlertController.showAlertWithOk(
-				title: .localized("No Certificate"),
-				message: .localized("Please go to settings and import a valid certificate"),
-				isCancel: true
-			)
-			return
-		}
-
-		let generator = UIImpactFeedbackGenerator(style: .light)
-		generator.impactOccurred()
+	@MainActor
+	private func _sign() async {
 		_isSigning = true
-
-		
-		for config in _configs {
-			FR.signPackageFile(
-				config.app,
-				using: config.options,
-				icon: config.icon,
-				certificate: _selectedCert()
-			) { [self] error in
-				if let error {
-					UIAlertController.showAlertWithOk(title: "Error", message: error.localizedDescription)
+		for index in _items.indices {
+			withAnimation { _items[index].status = .signing }
+			let item = _items[index]
+			let error = await withCheckedContinuation { continuation in
+				FR.signPackageFile(item.app, using: item.options, icon: nil, certificate: _selectedCertificate) {
+					continuation.resume(returning: $0)
 				}
-				DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
-					NotificationCenter.default.post(name: NSNotification.Name("sign.bulkSigningFinished"), object: nil)
-				}
-				dismiss()
+			}
+			withAnimation {
+				_items[index].status = error.map { .failed($0.localizedDescription) } ?? .done
+			}
+			if error == nil, item.options.removeApp, !item.app.isSigned {
+				Storage.shared.deleteApp(for: item.app)
 			}
 		}
-
+		UINotificationFeedbackGenerator().notificationOccurred(.success)
+		_isSigning = false
+		_isDone = true
 	}
 }

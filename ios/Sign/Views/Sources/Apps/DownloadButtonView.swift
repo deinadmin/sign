@@ -11,64 +11,100 @@ import AltSourceKit
 import NimbleViews
 
 struct DownloadButtonView: View {
+	enum Place {
+		case row
+		/// The main button of the page.
+		case page
+		/// In the title bar, as big as the other buttons there.
+		case bar
+	}
+
 	let app: ASRepository.App
+	var place = Place.row
+	@Environment(\.accent) private var accent
 	@ObservedObject private var downloadManager = DownloadManager.shared
+	@ObservedObject private var _library = StoreLibrary.shared
 
 	@State private var downloadProgress: Double = 0
 	@State private var cancellable: AnyCancellable?
 
-	var body: some View {
-		ZStack {
-			if let currentDownload = downloadManager.getDownload(by: app.currentUniqueId) {
-				ZStack {
-					Circle()
-						.trim(from: 0, to: downloadProgress)
-						.stroke(Color.accentColor, style: StrokeStyle(lineWidth: 2.3, lineCap: .round))
-						.rotationEffect(.degrees(-90))
-						.frame(width: 31, height: 31)
-						.animation(.smooth, value: downloadProgress)
-
-					Image(systemName: downloadProgress >= 0.75 ? "archivebox" : "square.fill")
-						.foregroundStyle(.tint)
-						.font(.footnote).bold()
-				}
-				.onTapGesture {
-					if downloadProgress <= 0.75 {
-						downloadManager.cancelDownload(currentDownload)
-					}
-				}
-				.compatTransition()
-			} else {
-				Button {
-					if let url = app.currentDownloadUrl {
-						_ = downloadManager.startDownload(from: url, id: app.currentUniqueId)
-					}
-				} label: {
-					Text(.localized("Get"))
-						.lineLimit(0)
-						.font(.headline.bold())
-						.foregroundStyle(Color.accentColor)
-						.padding(.horizontal, 24)
-						.padding(.vertical, 6)
-						.background(Color(uiColor: .quaternarySystemFill))
-						.clipShape(Capsule())
-				}
-				.buttonStyle(.borderless)
-				.compatTransition()
-			}
+	private var _current: Download? { downloadManager.getDownload(by: app.currentUniqueId) }
+	/// The current version, if it is already in Sign.
+	private var _downloaded: Imported? { app.origin().flatMap { _library.apps[$0] } }
+	private var _height: CGFloat {
+		switch place {
+		case .row: 34
+		case .page: 50
+		case .bar: 44
 		}
+	}
+
+	var body: some View {
+		let isLoading = _current != nil
+		let isDownloaded = _downloaded != nil
+		let isAvailable = isDownloaded || app.currentDownloadUrl != nil
+		// In a row the button shrinks towards the edge, in line with the buttons above and below.
+		let alignment: Alignment = place == .page ? .center : .trailing
+
+		Button(action: _tapped) {
+			// The label keeps the space, so that nothing around the button moves. Text and progress are inside
+			// of the glass, so that it reacts to touches and stretches them along.
+			_label(isDownloaded)
+				.hidden()
+				.overlay {
+					ZStack(alignment: alignment) {
+						// It always exists: a view that gets removed would move along with the edge of the glass.
+						_label(isDownloaded)
+							.foregroundStyle(.white)
+							.opacity(isLoading ? 0 : 1)
+							.blur(radius: isLoading ? 6 : 0)
+					}
+					.modifier(ShrinkingGlass(
+						shrinking: isLoading ? 1 : 0,
+						progress: downloadProgress,
+						alignment: alignment,
+						tint: isLoading ? nil : (isAvailable ? accent : .gray)
+					))
+				}
+		}
+		.buttonStyle(StillButtonStyle())
+		.disabled(isLoading ? !ProgressRing.canCancel(downloadProgress) : !isAvailable)
+		.accessibilityLabel(Text(verbatim: isLoading ? .localized("Cancel") : .localized(isDownloaded ? "Sign %@" : "Get %@", arguments: app.currentName)))
+		.accessibilityValue(Text(verbatim: isLoading ? downloadProgress.formatted(.percent.precision(.fractionLength(0))) : ""))
 		.onAppear(perform: setupObserver)
 		.onDisappear { cancellable?.cancel() }
 		.onChange(of: downloadManager.downloads.description) { _ in
 			setupObserver()
 		}
-		.animation(.easeInOut(duration: 0.3), value: downloadManager.getDownload(by: app.currentUniqueId) != nil)
+		.animation(.spring(response: 0.45, dampingFraction: 0.78), value: isLoading)
+		.animation(.spring(response: 0.45, dampingFraction: 0.78), value: isDownloaded)
+	}
+
+	private func _label(_ isDownloaded: Bool) -> some View {
+		Text(isDownloaded ? .localized("Sign") : .localized("Get"))
+			.fontWeight(.semibold)
+			.fixedSize()
+			.padding(.horizontal, place == .bar ? 16 : 14)
+			.frame(minWidth: place == .page ? 180 : _height, minHeight: _height)
+	}
+
+	private func _tapped() {
+		if let current = _current {
+			downloadManager.cancelDownload(current)
+		} else if let app = _downloaded {
+			Router.shared.signing = AnyApp(base: app)
+		} else {
+			downloadManager.startDownload(app)
+		}
 	}
 
 	private func setupObserver() {
 		cancellable?.cancel()
 		guard let download = downloadManager.getDownload(by: app.currentUniqueId) else {
-			downloadProgress = 0
+			// The ring is still turning into the button.
+			DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+				if _current == nil { downloadProgress = 0 }
+			}
 			return
 		}
 		downloadProgress = download.overallProgress
@@ -78,8 +114,9 @@ struct DownloadButtonView: View {
 			download.$unpackageProgress
 		)
 
-		cancellable = publisher.sink { _, _ in
-			downloadProgress = download.overallProgress
+		// The publishers send before the new value is set.
+		cancellable = publisher.receive(on: DispatchQueue.main).sink { _, _ in
+			withAnimation(.smooth) { downloadProgress = download.overallProgress }
 		}
 	}
 }

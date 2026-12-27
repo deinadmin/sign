@@ -1,0 +1,10 @@
+// Only for `make test-sync`, which runs the Worker on this Mac. The app does not use this file.
+{
+  "name": "sign-sync-test",
+  "main": "worker.js",
+  "compatibility_date": "2026-09-01",
+  // Belongs to the secret in Tests/SignSyncTests/SyncTests.swift
+  "vars": { "ADMIN": "e61d7906db5b18e96e6f92f6fc239df970d19b70ca161446a9dba85851857d0f" },
+  "durable_objects": { "bindings": [{ "name": "BOX", "class_name": "Box" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Box"] }]
+}

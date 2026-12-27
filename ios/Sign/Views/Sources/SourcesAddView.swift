@@ -26,14 +26,16 @@ struct SourcesAddView: View {
 		NBNavigationView(.localized("Add Source"), displayMode: .inline) {
 			Form {
 				Section {
-					TextField(.localized("Source Repo URL"), text: $_sourceURL)
+					TextField(String("https://example.com/apps.json"), text: $_sourceURL)
 						.keyboardType(.URL)
+						.textInputAutocapitalization(.never)
+						.autocorrectionDisabled()
 				} footer: {
-					Text(.localized("Enter a URL to start validation."))
+					Text(.localized("Enter the address of an AltStore source."))
 				}
 				
 				Section {
-					Button(.localized("Import"), systemImage: "square.and.arrow.down") {
+					Button(.localized("Paste Sources"), systemImage: "doc.on.clipboard") {
 						_isImporting = true
 						_addCode(UIPasteboard.general.string) {
 							UINotificationFeedbackGenerator().notificationOccurred(.success)
@@ -42,7 +44,7 @@ struct SourcesAddView: View {
 						
 					}
 					
-					Button(.localized("Export"), systemImage: "doc.on.clipboard") {
+					Button(.localized("Copy All Sources"), systemImage: "doc.on.doc") {
 						UIPasteboard.general.string = Storage.shared.getSources().map {
 							$0.sourceURL!.absoluteString
 						}.joined(separator: "\n")
@@ -50,22 +52,20 @@ struct SourcesAddView: View {
 						UIAlertController.showAlertWithOk(title: .localized("Success"), message: .localized("All sources copied to clipboard."))
 					}
 				} footer: {
-					Text(.localized("Supports importing from KravaSign/MapleSign and ESign"))
+					Text(.localized("You can also paste lists from KravaSign, MapleSign and ESign."))
 				}
 			}
 			.toolbar {
 				NBToolbarButton(role: .cancel)
 				
 				if !_isImporting {
-					NBToolbarButton(
-						.localized("Save"),
-						style: .text,
-						placement: .confirmationAction,
-						isDisabled: _sourceURL.isEmpty
-					) {
-						FR.handleSource(_sourceURL) {
-							dismiss()
+					ToolbarItem(placement: .confirmationAction) {
+						Button(.localized("Add")) {
+							FR.handleSource(_sourceURL) {
+								dismiss()
+							}
 						}
+						.disabled(_sourceURL.isEmpty)
 					}
 				} else {
 					ToolbarItem(placement: .confirmationAction) {
@@ -74,18 +74,27 @@ struct SourcesAddView: View {
 				}
 			}
 		}
+		.presentationDetents([.medium, .large])
+	}
+	
+	private func _importFailed() {
+		_isImporting = false
+		UIAlertController.showAlertWithOk(
+			title: .localized("No Sources Found"),
+			message: .localized("Copy the addresses of the sources first, then try again.")
+		)
 	}
 	
 	private func _addCode(
 		_ code: String?,
 		competion: @escaping () -> Void
 	) {
-		guard let code else { return }
+		guard let code else { return _importFailed() }
 		
 		let handler = ASDeobfuscator(with: code)
 		let repoUrls = handler.decode().compactMap { URL(string: $0) }
 
-		guard !repoUrls.isEmpty else { return }
+		guard !repoUrls.isEmpty else { return _importFailed() }
 		
 		actor RepositoryCollector {
 			private var repositories: [URL: ASRepository] = [:]

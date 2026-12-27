@@ -78,6 +78,7 @@ public struct NBToolbarButton: ToolbarContent {
 			} label: {
 				NBButton(_title, systemImage: _icon, style: _style)
 			}
+			.tint(.primary)
 			.disabled(_isDisabled)
 			.alignment(for: _inlined)
 		}

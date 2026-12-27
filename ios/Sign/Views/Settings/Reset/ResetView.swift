@@ -86,7 +86,7 @@ extension ResetView {
 		Section {
 			Button("Reset Sources", systemImage: "xmark.circle") {
 				Self.resetAlert(
-					title: "Reset Signed Apps",
+					title: "Reset Sources",
 					message: Storage.shared.countContent(for: AltSource.self)
 				) {
 					Self.resetSources()
@@ -178,6 +178,7 @@ extension ResetView {
 	
 	static func deleteImportedApps() {
 		Storage.shared.clearContext(request: Imported.fetchRequest())
+		StoreLibrary.shared.reload()
 		try? FileManager.default.removeFileIfNeeded(at: FileManager.default.unsigned)
 	}
 	
@@ -192,6 +193,8 @@ extension ResetView {
 	}
 	
 	static func resetAll() {
+		// Before the rest, or the Mac would delete everything as well.
+		SyncManager.shared.forget()
 		clearWorkCache()
 		clearNetworkCache()
 		resetSources()

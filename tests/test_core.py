@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import urllib.request
 import zipfile
@@ -16,7 +17,7 @@ from unittest import mock
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from signcli import app as cli, certs, devices, ipa, ota, paths, tui, tweaks  # noqa: E402
+from signcli import app as cli, certs, core, devices, ipa, ota, paths, tui, tweaks  # noqa: E402
 from signcli.macho import MachO  # noqa: E402
 
 APP_C = """#import <UIKit/UIKit.h>
@@ -145,6 +146,151 @@ class Core(unittest.TestCase):
         out = subprocess.run(["otool", "-l", os.path.join(folder, "Demo")], capture_output=True, text=True, check=True)
         self.assertIn("LC_LOAD_WEAK_DYLIB", out.stdout)
 
+    def test_advanced_options(self):
+        app, folder = ipa.App(self.ipa), self.unpacked()
+        opt = ipa.Options(app)
+        opt.document_browser = opt.game_mode = opt.fullscreen = opt.no_url_schemes = True
+        opt.appearance, opt.liquid_glass = "Dark", "off"
+        opt.remove_files = ["PlugIns/Share.appex"]
+        self.assertEqual(ipa.modify(folder, app, opt, self.tmp), [])
+        with open(folder + "/Info.plist", "rb") as f:
+            d = plistlib.load(f)
+        for key in ("UISupportsDocumentBrowser", "GCSupportsGameMode", "UIRequiresFullScreen", "UIDesignRequiresCompatibility"):
+            self.assertIs(d[key], True)
+        self.assertEqual(d["UIUserInterfaceStyle"], "Dark")
+        self.assertNotIn("CFBundleURLTypes", d)
+        self.assertFalse(os.path.exists(folder + "/PlugIns/Share.appex"))
+        opt.liquid_glass, opt.remove_files = "on", []
+        ipa.modify(folder, app, opt, self.tmp)
+        with open(folder + "/Info.plist", "rb") as f:
+            self.assertNotIn("UIDesignRequiresCompatibility", plistlib.load(f))
+        opt.remove_files = ["../../evil"]
+        with self.assertRaises(paths.SignError):
+            ipa.modify(folder, app, opt, self.tmp)
+        self.assertIsNone(core.check_field("appearance", "Light"))
+        self.assertIsNotNone(core.check_field("appearance", "Blue"))
+
+    def test_contents_and_removal(self):
+        folder = self.unpacked()
+        fw = os.path.join(folder, "Frameworks")
+        os.makedirs(fw)
+        libs = []
+        for name in ("First", "Last"):
+            libs.append(os.path.join(fw, name + ".dylib"))
+            clang("int %s(void) { return 1; }" % name, libs[-1], "-dynamiclib", "-install_name", "@rpath/%s.dylib" % name)
+        clang("extern int First(void); extern int Last(void); int main(void) { return First() + Last(); }",
+              os.path.join(folder, "Demo"), libs[0], "-framework", "UIKit", "-Wl,-needed_library," + libs[1])
+        clean = "/System/Library/CoreServices/CoreTypes.bundle/Contents/Resources/GenericApplicationIcon.icns"
+        for name in ("Alt@2x", "Alternate@3x"):
+            subprocess.run(["sips", "-s", "format", "png", clean, "--out", os.path.join(folder, name + ".png")],
+                           check=True, capture_output=True)
+        ipa._edit_plist(folder + "/Info.plist", lambda d: d.update(CFBundleIcons={
+            "CFBundleAlternateIcons": {"Night": {"CFBundleIconFiles": ["Alt"]}, "Catalog": {"CFBundleIconName": "x"}}}))
+        path = os.path.join(self.tmp, "full.ipa")
+        ipa.pack(folder, path)
+        app = ipa.App(path)
+        found = app.contents()
+        self.assertEqual((found["frameworks"], found["plugins"]),
+                         (["Frameworks/First.dylib", "Frameworks/Last.dylib"], ["PlugIns/Share.appex"]))
+        self.assertEqual(found["dylibs"], ["@rpath/First.dylib", "@rpath/Last.dylib"])
+        self.assertGreater(found["systemDylibs"], 0)
+        self.assertEqual([(i["name"], i["file"]) for i in found["icons"]], [("Night", "Alt@2x.png")])
+
+        before = MachO(os.path.join(folder, "Demo")).slices[0].dylibs
+        opt = ipa.Options(app)
+        opt.icon_file, opt.remove_files = "Alt@2x.png", ["Frameworks/Last.dylib"]
+        opt.remove_dylibs, opt.liquid_glass = ["@rpath/First.dylib"], "on"
+        self.assertEqual(ipa.modify(folder, app, opt, self.tmp), ["The app still loads Last.dylib, which you removed"])
+        self.assertTrue(os.path.isfile(folder + "/SignIcon60x60@3x.png"))
+        main = MachO(os.path.join(folder, "Demo")).slices[0]
+        # The others must keep their position: symbols refer to it.
+        self.assertEqual(main.dylibs, [d + ".removed" if "First" in d else d for d in before])
+        main.unlink(before[-1:])
+        self.assertEqual(len(main.dylibs), len(before) - 1)
+        out = subprocess.run(["otool", "-l", os.path.join(folder, "Demo")], capture_output=True, text=True, check=True).stdout
+        self.assertGreaterEqual(int(out.split("sdk ")[1].split(".")[0]), 26)
+
+    def test_raise_sdk(self):
+        main = MachO(os.path.join(self.unpacked(), "Demo")).slices[0]
+        main.raise_sdk(99)
+        cmd = next(d for c, d in main.cmds if c == 0x32)
+        self.assertEqual(int.from_bytes(cmd[16:20], "little"), 99 << 16)
+        main.raise_sdk(26)
+        self.assertEqual(next(d for c, d in main.cmds if c == 0x32), cmd)
+
+    def test_injection_options(self):
+        for style, place, want, inner in (
+                ("@rpath", "Frameworks", "@rpath/One.dylib", "@rpath/One.dylib"),
+                ("@rpath", "", "@rpath/One.dylib", "@rpath/One.dylib"),
+                ("@executable_path", "Frameworks", "@executable_path/Frameworks/One.dylib",
+                 "@executable_path/../../Frameworks/One.dylib"),
+                ("@executable_path", "", "@executable_path/One.dylib", "@executable_path/../../One.dylib")):
+            tmp = os.path.join(self.tmp, "%s-%s" % (style, place))
+            ipa.unpack(self.ipa, tmp)
+            folder = ipa.find_app(tmp)
+            self.assertEqual(tweaks.inject(folder, "Demo", [self.one], tmp, style, place, True), [])
+            self.assertTrue(os.path.isfile(os.path.join(folder, place, "One.dylib")))
+            for binary, ref, up in (("Demo", want, ""), ("PlugIns/Share.appex/Share", inner, "/../..")):
+                s = MachO(os.path.join(folder, binary)).slices[0]
+                self.assertIn(ref, s.dylibs)
+                self.assertIn("@executable_path" + up + "/Frameworks", s.rpaths)
+                self.assertEqual("@executable_path" + up in s.rpaths, place == "")
+
+    def test_replace_substrate(self):
+        folder = self.unpacked()
+        tweaks.inject(folder, "Demo", [], self.tmp, ellekit=True)  # nothing to replace
+        old = os.path.join(folder, "Frameworks", "CydiaSubstrate.framework")
+        self.assertFalse(os.path.exists(old))
+        os.makedirs(old)
+        with open(os.path.join(old, "old"), "w"):
+            pass
+        self.assertEqual(tweaks.inject(folder, "Demo", [], self.tmp, ellekit=True), [])
+        self.assertTrue(any(s.is_arm64 for s in MachO(old + "/CydiaSubstrate").slices))
+        self.assertFalse(os.path.exists(os.path.join(old, "old")))
+
+    def test_without_certificate(self):
+        app = ipa.App(self.ipa)
+        entitlements = os.path.join(self.tmp, "my.entitlements")
+        write_plist(entitlements, **{"get-task-allow": True})
+        for kind, name, custom in (("none", "Demo 1.0 unsigned.ipa", None), ("adhoc", "Demo 1.0 ad hoc.ipa", entitlements)):
+            opt = ipa.Options(app)
+            opt.signature, opt.entitlements = kind, custom
+            tmp = os.path.join(self.tmp, kind)
+            os.makedirs(tmp)
+            with mock.patch.object(ipa, "SIGNED", self.tmp):
+                folder, output, _ = core.build(app, opt, None, tmp, lambda s: None)
+            self.assertEqual(os.path.basename(output), name)
+            self.assertFalse(ipa.App(output).installable)
+            self.assertEqual(os.path.exists(folder + "/_CodeSignature"), kind == "adhoc")
+        r = subprocess.run(["codesign", "--verify", "--deep", "--strict", folder], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        r = subprocess.run(["codesign", "-d", "--entitlements", "-", "--xml", folder], capture_output=True)
+        self.assertEqual(plistlib.loads(r.stdout), {"get-task-allow": True})
+        with open(entitlements, "w") as f:
+            f.write("no plist")
+        with self.assertRaises(paths.SignError):
+            ipa._entitlements(None, "a.b", entitlements)
+
+    def test_without_profile(self):
+        usable = [i for i in certs.Library().identities if not i.problem]
+        if not usable:
+            self.skipTest("no certificate in the project")
+        app = ipa.App(self.ipa)
+        opt = ipa.Options(app)
+        opt.no_profile = True
+        opt.entitlements = os.path.join(self.tmp, "my.entitlements")
+        write_plist(opt.entitlements, **{"keychain-access-groups": ["x"]})
+        with mock.patch.object(ipa, "SIGNED", self.tmp):
+            folder, output, _ = core.build(app, opt, usable[0], self.tmp, lambda s: None)
+        self.assertFalse(os.path.exists(folder + "/embedded.mobileprovision"))
+        self.assertIsNone(ipa.App(output).profile)
+        self.assertTrue(ipa.App(output).installable)
+        r = subprocess.run(["codesign", "--verify", "--deep", "--strict", folder], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        r = subprocess.run(["codesign", "-d", "--entitlements", "-", "--xml", folder], capture_output=True)
+        self.assertEqual(set(plistlib.loads(r.stdout)) - {"com.apple.developer.team-identifier"},
+                         {"keychain-access-groups", "application-identifier"})
+
     def test_sign(self):
         usable = [i for i in certs.Library().identities if not i.problem]
         if not usable:
@@ -164,6 +310,18 @@ class Core(unittest.TestCase):
         r = subprocess.run(["codesign", "-dvv", "--entitlements", "-", "--xml", folder], capture_output=True)
         self.assertIn(b"Identifier=com.demo.other", r.stderr)
         self.assertEqual(plistlib.loads(r.stdout)["application-identifier"], usable[0].profile.app_id)
+
+    def test_companion(self):
+        usable = [i for i in certs.Library().identities if not i.problem]
+        if not usable or not os.path.isfile(os.path.join(paths.BASE, "ios", "build", "Sign.ipa")):
+            self.skipTest("no certificate in the project, or make ios has not run")
+        with mock.patch.object(core, "SUPPORT", self.tmp):
+            path = core.companion(usable[0])
+        check = os.path.join(self.tmp, "check")
+        ipa.unpack(path, check)
+        r = subprocess.run(["codesign", "--verify", "--deep", "--strict", "-vv", ipa.find_app(check)], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(ipa.App(path).bundle_id, "local.sign.ios")
 
     def test_unsafe_zip(self):
         for name in ("Payload/../../evil", "Payload/A.app/../../../evil"):
@@ -190,6 +348,28 @@ class Core(unittest.TestCase):
         self.assertIn(b"A &lt;b&gt; &amp; Co", urllib.request.urlopen(base).read())
         with self.assertRaises(urllib.error.HTTPError):
             urllib.request.urlopen("http://127.0.0.1:%d/app.ipa" % s.port)
+
+    def test_pairing(self):
+        with mock.patch.object(ota.Server, "restart"):
+            def missing():
+                raise paths.SignError("No certificate")
+            empty, full = ota.Pairing(missing), ota.Pairing(lambda: ipa.App(self.ipa))
+        for s in (empty, full):
+            self.addCleanup(s.close)
+            while not s.prepared:
+                time.sleep(0.01)
+            s.url = "https://x.trycloudflare.com/%s/" % s.token
+            self.assertRegex(s.link, r"^https://x\.trycloudflare\.com/[\w-]+/#1\.[\w-]{43}$")
+            base = "http://127.0.0.1:%d/%s/" % (s.port, s.token)
+            page = urllib.request.urlopen(base).read().decode()
+            self.assertIn("sign://pair?link=", page)
+            self.assertNotIn(s.key, page)  # the key is only in the code, never sent to a server
+            self.assertEqual("itms-services://" in page, s is full)
+        with self.assertRaises(urllib.error.HTTPError):
+            urllib.request.urlopen("http://127.0.0.1:%d/%s/manifest.plist" % (empty.port, empty.token))
+        self.assertEqual((empty.note, full.note), ("No certificate", None))
+        with open(self.ipa, "rb") as f:
+            self.assertEqual(urllib.request.urlopen(base + "app.ipa").read(), f.read())
 
     def test_install_errors(self):
         self.assertEqual(devices.explain("ERROR: The specified device was not found. (Name: x)"), "device is not reachable")

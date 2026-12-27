@@ -9,11 +9,12 @@ import SwiftUI
 
 struct LogsView: View {
 	@ObservedObject var manager: LogsManager
+	@State private var _isClearing = false
 
 	private var _lastId: LogEntry.ID? { manager.entries.last?.id }
 
 	var body: some View {
-		NavigationStack {
+		Group {
 			ScrollViewReader { proxy in
 				ScrollView {
 					LazyVStack(alignment: .leading, spacing: 0) {
@@ -33,16 +34,34 @@ struct LogsView: View {
 					if let id = _lastId { proxy.scrollTo(id, anchor: .bottom) }
 				}
 			}
+			.overlay {
+				if manager.entries.isEmpty {
+					EmptyState(
+						title: .localized("No Logs"),
+						symbol: "text.alignleft",
+						text: .localized("What Sign does while it signs and installs apps appears here.")
+					)
+				}
+			}
+			.navigationTitle(.localized("Logs"))
+			.navigationBarTitleDisplayMode(.inline)
 			.toolbar {
-				ToolbarItemGroup(placement: .navigationBarTrailing) {
-					Button { exportLogs() } label: { Image(systemName: "square.and.arrow.up") }
-						.disabled(manager.entries.isEmpty)
-					Button { manager.clear() } label: { Image(systemName: "trash") }
+				BarItemGroup(placement: .topBarTrailing) {
 					Button {
 						if manager.isCapturing { manager.stopCapture() } else { manager.startCapture() }
 					} label: {
-						Image(systemName: manager.isCapturing ? "pause.circle" : "play.circle")
+						Label(
+							manager.isCapturing ? .localized("Pause") : .localized("Record"),
+							systemImage: manager.isCapturing ? "pause" : "record.circle"
+						)
 					}
+					Button(.localized("Share"), systemImage: "square.and.arrow.up", action: exportLogs)
+						.disabled(manager.entries.isEmpty)
+					Button(.localized("Clear"), systemImage: "trash") { _isClearing = true }
+						.disabled(manager.entries.isEmpty)
+						.confirmationDialog(String.localized("Clear"), isPresented: $_isClearing) {
+							Button(.localized("Clear"), role: .destructive) { manager.clear() }
+						}
 				}
 			}
 		}

@@ -6,6 +6,7 @@
 //
 
 import Foundation
+import AltSourceKit
 import Combine
 import UIKit.UIImpactFeedbackGenerator
 import SwiftUI // For ByteCountFormatter
@@ -45,13 +46,17 @@ class Download: Identifiable, @unchecked Sendable, ObservableObject {
 	let url: URL
 	let fileName: String
 	let onlyArchiving: Bool
+	/// Where the app is in the store, if it comes from there.
+	let origin: URL?
     
     init(
 		id: String,
 		url: URL,
-		onlyArchiving: Bool = false
+		onlyArchiving: Bool = false,
+		origin: URL? = nil
 	) {
 		self.id = id
+		self.origin = origin
         self.url = url
 		self.onlyArchiving = onlyArchiving
         self.fileName = url.lastPathComponent
@@ -87,14 +92,15 @@ class DownloadManager: NSObject, ObservableObject {
     
     func startDownload(
 		from url: URL,
-		id: String = UUID().uuidString
+		id: String = UUID().uuidString,
+		origin: URL? = nil
 	) -> Download {
         if let existingDownload = downloads.first(where: { $0.url == url }) {
             resumeDownload(existingDownload)
             return existingDownload
         }
         print(id)
-		let download = Download(id: id, url: url)
+		let download = Download(id: id, url: url, origin: origin)
         
         let task = _session.downloadTask(with: url)
         download.task = task
@@ -108,6 +114,12 @@ class DownloadManager: NSObject, ObservableObject {
 		}
         return download
     }
+	
+	/// Downloads an app from the store. Without `version` it is the current one.
+	func startDownload(_ app: ASRepository.App, version: ASRepository.App.Version? = nil) {
+		guard let url = app.downloadURL(of: version) else { return }
+		_ = startDownload(from: url, id: app.currentUniqueId, origin: app.origin(of: version))
+	}
 	
 	func startArchive(
 		from url: URL,

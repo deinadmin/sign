@@ -1,5 +1,7 @@
 """Tweak library and injection (.dylib, .deb, .framework, .bundle)."""
+import glob
 import os
+import plistlib
 import shutil
 import subprocess
 
@@ -127,29 +129,66 @@ def _copy(src, dest):
         shutil.copy2(src, dest)
 
 
-def inject(app, executable, paths, tmp):
-    """Copy tweaks into the app and load them at launch. Returns warnings."""
+def _extensions(app):
+    """Executables of the app extensions."""
+    for path in sorted(glob.glob(os.path.join(glob.escape(app), "PlugIns", "*.appex")) +
+                       glob.glob(os.path.join(glob.escape(app), "Extensions", "*.appex"))):
+        try:
+            with open(os.path.join(path, "Info.plist"), "rb") as f:
+                binary = os.path.join(path, plistlib.load(f)["CFBundleExecutable"])
+        except (OSError, KeyError, plistlib.InvalidFileException):
+            continue
+        if is_macho(binary):
+            yield binary
+
+
+def _load(binary, up, folders, refs):
+    """Load dylibs at launch. `up` leads from the folder of the binary to the app."""
+    main = MachO(binary)
+    for s in main.slices:
+        for folder in folders:
+            s.add_rpath("@executable_path" + up + folder)
+        for ref in refs:
+            if os.path.basename(ref) not in [os.path.basename(d) for d in s.dylibs]:
+                s.add_weak(ref.replace("@executable_path", "@executable_path" + up))
+    main.save()
+
+
+def inject(app, executable, paths, tmp, style="@rpath", folder="Frameworks", extensions=False, ellekit=False):
+    """Copy tweaks into the app and load them at launch. Returns warnings.
+
+    style: how load commands start, @rpath or @executable_path
+    folder: where dylibs go, "Frameworks" or "" for the app itself. Frameworks always go to Frameworks.
+    extensions: also load them in app extensions
+    ellekit: replace the CydiaSubstrate.framework of the app, even without tweaks
+    """
     parts = collect(paths, tmp)
     fw = os.path.join(app, "Frameworks")
+    place = os.path.join(app, folder) if folder else app
     os.makedirs(fw, exist_ok=True)
     todo, load = [], []
+
+    def ref_to(name, home):
+        return "@rpath/" + name if style == "@rpath" else \
+            "@executable_path/" + os.path.relpath(os.path.join(home, name), app)
+
     for src in parts.dylibs + parts.inject:
-        dest = os.path.join(fw, os.path.basename(src))
+        dest = os.path.join(place, os.path.basename(src))
         _copy(src, dest)
         todo.append(dest)
         if src in parts.inject:
-            load.append("@rpath/" + os.path.basename(src))
+            load.append(ref_to(os.path.basename(src), place))
     for src in parts.frameworks:
         dest = os.path.join(fw, os.path.basename(src))
         _copy(src, dest)
         if is_macho(_framework_binary(dest)):
             todo.append(_framework_binary(dest))
     for name in parts.inject_frameworks:
-        load.append("@rpath/%s.framework/%s" % (name, name))
+        load.append(ref_to("%s.framework/%s" % (name, name), fw))
     for src in parts.bundles:
         _copy(src, os.path.join(app, os.path.basename(src)))
 
-    warnings, seen = [], set()
+    warnings, seen, copied = [], set(), set(todo)
 
     def need_bundled(name):
         dest = os.path.join(fw, name + ".framework")
@@ -157,6 +196,11 @@ def inject(app, executable, paths, tmp):
             _copy(os.path.join(FRAMEWORKS, name + ".framework"), dest)
             todo.append(_framework_binary(dest))
         return "@rpath/%s.framework/%s" % (name, name)
+
+    substrate = os.path.join(fw, "CydiaSubstrate.framework")
+    if ellekit and os.path.isdir(substrate):
+        shutil.rmtree(substrate)
+        need_bundled("CydiaSubstrate")
 
     while todo:
         path = todo.pop()
@@ -170,10 +214,10 @@ def inject(app, executable, paths, tmp):
         def resolve(cmd, ref):
             base = os.path.basename(ref)
             if cmd == ID:
-                return "@rpath/" + os.path.relpath(path, fw)
+                return "@rpath/" + os.path.relpath(path, fw if path.startswith(fw + os.sep) else place)
             if base.lower() in SUBSTRATE:
                 return need_bundled("CydiaSubstrate")
-            if os.path.isfile(os.path.join(fw, base)):
+            if os.path.isfile(os.path.join(fw, base)) or os.path.join(place, base) in copied:
                 return "@rpath/" + base
             if os.path.isfile(os.path.join(fw, base + ".framework", base)):
                 return "@rpath/%s.framework/%s" % (base, base)
@@ -194,11 +238,11 @@ def inject(app, executable, paths, tmp):
         binary.save()
 
     if load:
-        main = MachO(os.path.join(app, executable))
-        for s in main.slices:
-            s.add_rpath("@executable_path/Frameworks")
-            for ref in load:
-                if os.path.basename(ref) not in [os.path.basename(d) for d in s.dylibs]:
-                    s.add_weak(ref)
-        main.save()
+        folders = ["/Frameworks"] + ([] if folder else [""])
+        _load(os.path.join(app, executable), "", folders, load)
+        for binary in _extensions(app) if extensions else ():
+            try:
+                _load(binary, "/../..", folders, load)
+            except SignError as e:
+                warnings.append("The tweaks are not in the extension %s: %s" % (os.path.basename(binary), e))
     return warnings

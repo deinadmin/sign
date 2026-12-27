@@ -6,201 +6,105 @@
 //
 
 import SwiftUI
-import Combine
 import AltSourceKit
 import NimbleViews
 import NukeUI
 
 // MARK: - SourceAppsDetailView
 struct SourceAppsDetailView: View {
-	@ObservedObject var downloadManager = DownloadManager.shared
-	@State private var _downloadProgress: Double = 0
-	@State var cancellable: AnyCancellable? // Combine
 	@State private var _isScreenshotPreviewPresented: Bool = false
 	@State private var _selectedScreenshotIndex: Int = 0
-	
-	var currentDownload: Download? {
-		downloadManager.getDownload(by: app.currentUniqueId)
-	}
 	
 	var source: ASRepository
 	var app: ASRepository.App
 	
+	/// The icon, once it is loaded, colors the page.
+	@State private var _icon: UIImage?
+	/// The icon and the name are above the visible part, so the title bar shows them.
+	@State private var _isHeroHidden = false
+	@State private var _width: CGFloat = 0
+	@State private var _buttonWidth: CGFloat = 0
+	
     var body: some View {
 		ScrollView {
-			if #available(iOS 18, *) {
-				_header().flexibleHeaderContent()
-			}
-			
-			VStack(alignment: .leading, spacing: 10) {
-				HStack(spacing: 10) {
-					if let iconURL = app.iconURL {
-						LazyImage(url: iconURL) { state in
-							if let image = state.image {
-								image.appIconStyle(size: 111, isCircle: false)
-							} else {
-								standardIcon
-							}
-						}
-					} else {
-						standardIcon
-					}
-
-					VStack(alignment: .leading, spacing: 2) {
-						Text(app.currentName)
-							.font(.title2)
-							.fontWeight(.semibold)
-							.foregroundColor(.primary)
-						Text(app.currentDescription ?? .localized("An awesome application"))
-							.font(.subheadline)
-							.foregroundColor(.secondary)
-						
-						Spacer()
-						
-						DownloadButtonView(app: app)
-					}
-					.lineLimit(2)
-					.frame(maxWidth: .infinity, alignment: .leading)
-				}
+			VStack(alignment: .leading, spacing: 14) {
+				_hero
 				
-				Divider()
-				_infoPills(app: app)
-				Divider()
-                
-                if let screenshotURLs = app.screenshotURLs {
-                    NBSection(.localized("Screenshots")) {
-                        _screenshots(screenshotURLs: screenshotURLs)
-                    }
-                    
-                    Divider()
-                }
+				if let screenshotURLs = app.screenshotURLs, !screenshotURLs.isEmpty {
+					_screenshots(screenshotURLs: screenshotURLs)
+				}
 				
 				if
 					let currentVer = app.currentVersion,
 					let whatsNewDesc = app.currentAppVersion?.localizedDescription
 				{
-					NBSection(.localized("What's New")) {
+					_card(.localized("What's New")) {
 						AppVersionInfo(
 							version: currentVer,
 							date: app.currentDate?.date,
 							description: whatsNewDesc
 						)
-                        if let versions = app.versions {
-                            NavigationLink(
-                                destination: VersionHistoryView(app: app, versions: versions)
-                                    .navigationTitle(.localized("Version History"))
-                                    .navigationBarTitleDisplayMode(.large)
-                            ) {
-                                Text(.localized("Version History"))
-                            }
-                        }
-					}
-					
-					Divider()
-				}
-				
-				if let appDesc = app.localizedDescription {
-					NBSection(.localized("Description")) {
-						VStack(alignment: .leading, spacing: 2) {
-							ExpandableText(text: appDesc, lineLimit: 3)
-						}
-						.frame(maxWidth: .infinity, alignment: .leading)
-					}
-					
-					Divider()
-				}
-                
-                NBSection(.localized("Information")) {
-                    VStack(spacing: 12) {
-                        if let sourceName = source.name {
-                            _infoRow(title: .localized("Source"), value: sourceName)
-                        }
-                        
-                        if let developer = app.developer, !developer.isEmpty {
-							_infoRow(title: .localized("Developer"), value: developer)
-						}
-						
-						if let size = app.size {
-							_infoRow(title: .localized("Size"), value: size.formattedByteCount)
-						}
-						
-                        if let category = app.category, !category.isEmpty {
-                            _infoRow(title: .localized("Category"), value: category.capitalized)
-						}
-						
-                        if let version = app.currentVersion, !version.isEmpty {
-							_infoRow(title: .localized("Version"), value: version)
-						}
-						
-                        if let date = app.currentDate?.date {
-							_infoRow(title: .localized("Updated"), value: DateFormatter.localizedString(from: date, dateStyle: .medium, timeStyle: .none))
-						}
-						
-						if let bundleId = app.id {
-							_infoRow(title: .localized("Identifier"), value: bundleId)
-						}
-					}
-                }
-				
-				if let appPermissions = app.appPermissions {
-					NBSection(.localized("Permissions")) {
-						Group {
-							if let entitlements = appPermissions.entitlements {
-								NBTitleWithSubtitleView(
-									title: .localized("Entitlements"),
-									subtitle: entitlements.map(\.name).joined(separator: "\n")
-								)
-							} else {
-								Text(.localized("No Entitlements listed."))
-									.font(.subheadline)
-									.foregroundStyle(.secondary)
-							}
-							if let privacyItems = appPermissions.privacy {
-								ForEach(privacyItems, id: \.self) { item in
-									NBTitleWithSubtitleView(
-										title: item.name,
-										subtitle: item.usageDescription
-									)
+						if let versions = app.versions, versions.count > 1 {
+							Divider()
+							NavigationLink {
+								VersionHistoryView(app: app, versions: versions)
+									.navigationTitle(.localized("Version History"))
+							} label: {
+								HStack {
+									Text(.localized("Version History"))
+									Spacer()
+									Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
 								}
-							} else {
-								Text(.localized("No Privacy Permissions listed."))
-									.font(.subheadline)
-									.foregroundStyle(.secondary)
 							}
 						}
-						.padding()
-						.background(
-							RoundedRectangle(cornerRadius: 18, style: .continuous)
-								.fill(Color(.quaternarySystemFill))
-						)
 					}
+				}
+				
+				if let appDesc = app.localizedDescription, !appDesc.isEmpty {
+					_card(.localized("Description")) {
+						ExpandableText(text: appDesc, lineLimit: 5)
+					}
+				}
+				
+				_card(.localized("Information")) {
+					let rows = _infoRows
+					ForEach(rows.indices, id: \.self) { index in
+						if index > 0 { Divider() }
+						LabeledContent(rows[index].title) {
+							Text(rows[index].value).textSelection(.enabled)
+						}
+					}
+				}
+				
+				if let permissions = app.appPermissions {
+					_permissions(permissions)
 				}
 			}
-			.padding([.horizontal, .bottom])
-			.padding(.top, {
-				if #available(iOS 18, *) {
-					8
-				} else {
-					0
-				}
-			}())
+			.padding(.horizontal, 16)
+			.padding(.bottom, 24)
+			.frame(maxWidth: 680)
+			.frame(maxWidth: .infinity)
 		}
-		.flexibleHeaderScrollView()
-		.shouldSetInset()
+		.coordinateSpace(name: Self._space)
+		.onGeometryChange(for: CGFloat.self) { $0.size.width } action: { _width = $0 }
+		.background { Ambience(image: _icon) }
+		.navigationBarTitleDisplayMode(.inline)
 		.toolbar {
+			_barItems
 			NBToolbarButton(
 				systemImage: "square.and.arrow.up",
 				placement: .topBarTrailing
 			) {
 				let sharedString = """
 				\(app.currentName) - \(app.currentVersion ?? "0")
-				\(app.currentDescription ?? .localized("An awesome application"))
+				\(app.currentDescription ?? "")
 				---
 				\(source.website?.absoluteString ?? source.name ?? "")
 				"""
 				UIActivityViewController.show(activityItems: [sharedString])
 			}
 		}
+		.accent(_icon.flatMap { Color(icon: $0) })
 		.fullScreenCover(isPresented: $_isScreenshotPreviewPresented) {
 			if let screenshotURLs = app.screenshotURLs {
 				ScreenshotPreviewView(
@@ -210,91 +114,114 @@ struct SourceAppsDetailView: View {
 			}
 		}
     }
-	
-	var standardIcon: some View {
-		Image("App_Unknown").appIconStyle(size: 111, isCircle: false)
-	}
-	
-	var standardHeader: some View {
-		Image("App_Unknown")
-			.resizable()
-			.aspectRatio(contentMode: .fill)
-			.frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
-			.clipped()
-	}
 }
 
 // MARK: - SourceAppsDetailView (Extension): Builders
 extension SourceAppsDetailView {
-	@available(iOS 18.0, *)
-	@ViewBuilder
-	private func _header() -> some View {
-		ZStack {
-			if let iconURL = source.currentIconURL {
-				LazyImage(url: iconURL) { state in
-					if let image = state.image {
-						image.resizable()
-							.aspectRatio(contentMode: .fill)
-							.frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
-							.clipped()
-					} else {
-						standardHeader
-					}
+	private static let _space = "page"
+	
+	private var _size: String? { (app.currentAppVersion?.size.map(Int64.init) ?? app.size)?.formattedByteCount }
+	
+	/// They always exist, because the title bar does not animate items that come and go.
+	@ToolbarContentBuilder
+	private var _barItems: some ToolbarContent {
+		let title = ToolbarItem(placement: .topBarLeading) {
+			BarTitle(
+				icon: _icon,
+				title: app.currentName,
+				detail: [app.currentVersion ?? "", _size ?? ""].dotted,
+				// What the buttons for back, get and share leave.
+				maxWidth: min(400, max(32, _width - _buttonWidth - 160))
+			)
+			.appearing(_isHeroHidden)
+		}
+		let button = ToolbarItem(placement: .topBarTrailing) {
+			DownloadButtonView(app: app, place: .bar)
+				.onGeometryChange(for: CGFloat.self) { $0.size.width } action: { _buttonWidth = $0 }
+				.appearing(_isHeroHidden)
+		}
+		if #available(iOS 26.0, *) {
+			title.sharedBackgroundVisibility(.hidden)
+			button.sharedBackgroundVisibility(.hidden)
+		} else {
+			title
+			button
+		}
+	}
+	
+	private var _hero: some View {
+		VStack(spacing: 4) {
+			LazyImage(url: app.iconURL) { state in
+				if let image = state.image {
+					image.appIconStyle(size: 104)
+				} else {
+					Image("App_Unknown").appIconStyle(size: 104)
 				}
-			} else {
-				standardHeader
+			}
+			.onCompletion { result in
+				guard let image = try? result.get().image else { return }
+				withAnimation(.smooth) { _icon = image }
+			}
+			.padding(.bottom, 12)
+			
+			Text(app.currentName)
+				.font(.title.weight(.semibold))
+				.multilineTextAlignment(.center)
+				.onGeometryChange(for: Bool.self) { $0.frame(in: .named(Self._space)).maxY < 0 } action: { _isHeroHidden = $0 }
+			if let subtitle = app.currentDescription ?? app.developer {
+				Text(subtitle)
+					.foregroundStyle(.secondary)
+					.multilineTextAlignment(.center)
 			}
 			
-			NBVariableBlurView()
-				.rotationEffect(.degrees(-180))
-				.overlay(
-					LinearGradient(
-						gradient: Gradient(colors: [
-							Color.black.opacity(0.8),
-							Color.black.opacity(0)
-						]),
-						startPoint: .top,
-						endPoint: .bottom
-					)
-				)
+			DownloadButtonView(app: app, place: .page)
+				.padding(.top, 16)
 		}
+		.frame(maxWidth: .infinity)
+		.padding(.top, 8)
+		.padding(.bottom, 14)
+	}
+	
+	private var _infoRows: [(title: String, value: String)] {
+		var rows: [(title: String, value: String)] = []
+		func add(_ title: String, _ value: String?) {
+			if let value, !value.isEmpty { rows.append((title, value)) }
+		}
+		add(.localized("Source"), source.name)
+		add(.localized("Developer"), app.developer)
+		add(.localized("Version"), app.currentVersion)
+		add(.localized("Size"), _size)
+		add(.localized("Category"), app.category?.capitalized)
+		add(.localized("Updated"), app.currentDate?.date.formatted(date: .abbreviated, time: .omitted))
+		add(.localized("Bundle ID"), app.id)
+		return rows
+	}
+	
+	private func _card<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+		VStack(alignment: .leading, spacing: 8) {
+			Text(title).font(.headline)
+			VStack(alignment: .leading, spacing: 11, content: content).surface()
+		}
+		.padding(.top, 6)
 	}
 	
 	@ViewBuilder
-	private func _infoPills(app: ASRepository.App) -> some View {
-		let pillItems = _buildPills(from: app)
-		HStack(spacing: 6) {
-			ForEach(pillItems.indices, id: \.hashValue) { index in
-				let pill = pillItems[index]
-				NBPillView(
-					title: pill.title,
-					icon: pill.icon,
-					color: pill.color,
-					index: index,
-					count: pillItems.count
-				)
+	private func _permissions(_ permissions: ASRepository.AppPermissions) -> some View {
+		let entitlements = permissions.entitlements ?? []
+		let privacy = permissions.privacy ?? []
+		if !entitlements.isEmpty || !privacy.isEmpty {
+			_card(.localized("Permissions")) {
+				ForEach(privacy, id: \.self) { item in
+					NBTitleWithSubtitleView(title: item.name, subtitle: item.usageDescription)
+				}
+				if !entitlements.isEmpty {
+					NBTitleWithSubtitleView(
+						title: .localized("Entitlements"),
+						subtitle: entitlements.map(\.name).joined(separator: "\n")
+					)
+				}
 			}
 		}
-	}
-	
-	private func _buildPills(from app: ASRepository.App) -> [NBPillItem] {
-		var pills: [NBPillItem] = []
-		
-		if let version = app.currentVersion {
-			pills.append(NBPillItem(title: version, icon: "tag", color: Color.accentColor))
-		}
-		
-		if let size = app.size {
-			pills.append(NBPillItem(title: size.formattedByteCount, icon: "archivebox", color: .secondary))
-		}
-		
-		return pills
-	}
-	
-	@ViewBuilder
-	private func _infoRow(title: String, value: String) -> some View {
-		LabeledContent(title, value: value)
-		Divider()
 	}
 	
 	@ViewBuilder
@@ -309,13 +236,13 @@ extension SourceAppsDetailView {
 								.resizable()
 								.aspectRatio(contentMode: .fit)
 								.frame(
-									maxWidth: UIScreen.main.bounds.width - 32,
+									maxWidth: 340,
 									maxHeight: 400
 								)
 								.clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
 								.overlay {
 									RoundedRectangle(cornerRadius: 16, style: .continuous)
-										.strokeBorder(.gray.opacity(0.3), lineWidth: 1)
+										.strokeBorder(.primary.opacity(0.1), lineWidth: 0.5)
 								}
 								.onTapGesture {
 									_selectedScreenshotIndex = index

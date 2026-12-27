@@ -11,20 +11,27 @@ import NimbleViews
 // MARK: - View
 struct CertificatesInfoView: View {
 	@Environment(\.dismiss) var dismiss
+	@ObservedObject private var _trust = CertificateTrust.shared
 	@State var data: Certificate?
 	
 	var cert: CertificatePair
 	
 	// MARK: Body
     var body: some View {
-		NBNavigationView(cert.nickname ?? "", displayMode: .inline) {
+		NBNavigationView("", displayMode: .inline) {
 			Form {
 				Section {} header: {
-					Image("Cert")
-						.resizable()
-						.scaledToFit()
-						.frame(width: 107, height: 107)
-						.frame(maxWidth: .infinity, alignment: .center)
+					VStack(spacing: 6) {
+						CertificateSeal(status: _trust.status(of: cert), size: 84)
+							.padding(.bottom, 8)
+						Text(_trust.name(of: cert))
+							.font(.title2.weight(.semibold))
+							.foregroundStyle(Color.primary)
+							.multilineTextAlignment(.center)
+						CertificateStatusLabel(status: _trust.status(of: cert))
+					}
+					.textCase(nil)
+					.frame(maxWidth: .infinity, alignment: .center)
 				}
 				
 				if let data {
@@ -38,7 +45,7 @@ struct CertificatesInfoView: View {
 			}
 		}
 		.onAppear {
-			data = Storage.shared.getProvisionFileDecoded(for: cert)
+			data = _trust.profile(of: cert)
 		}
     }
 }
@@ -54,13 +61,12 @@ extension CertificatesInfoView {
 		}
 		
 		Section {
-			_info(.localized("Expires"), description: data.ExpirationDate.expirationInfo().formatted)
-				.foregroundStyle(data.ExpirationDate.expirationInfo().color)
+			_info(.localized("Expires"), description: cert.expirationText ?? "")
             
-            _info(.localized("Revoked"), description: cert.revoked ? "Yes" : "No")
+            _info(.localized("Revoked"), description: cert.revoked ? .localized("Yes") : .localized("No"))
             
 			if let ppq = data.PPQCheck {
-				_info("PPQCheck", description: ppq ? "Yes" : "No")
+				_info("PPQCheck", description: ppq ? .localized("Yes") : .localized("No"))
 			}
 		}
 	}
@@ -109,7 +115,7 @@ extension CertificatesInfoView {
 		DisclosureGroup(title) {
 			ForEach(keys, id: \.self) { key in
 				Text(key)
-					.foregroundStyle(.secondary)
+					.foregroundStyle(Color.secondary)
 			}
 		}
 	}

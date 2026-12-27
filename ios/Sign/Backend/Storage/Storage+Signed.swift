@@ -10,6 +10,14 @@ import UIKit.UIImpactFeedbackGenerator
 
 // MARK: - Class extension: Signed Apps
 extension Storage {
+	/// The app that was signed last.
+	var latestSigned: Signed? {
+		let request = Signed.fetchRequest()
+		request.sortDescriptors = [NSSortDescriptor(keyPath: \Signed.date, ascending: false)]
+		request.fetchLimit = 1
+		return try? context.fetch(request).first
+	}
+	
 	func addSigned(
 		uuid: String,
 		source: URL? = nil,

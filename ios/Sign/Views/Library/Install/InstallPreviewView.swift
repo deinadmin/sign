@@ -19,8 +19,7 @@ struct InstallPreviewView: View {
 	
 	// Methods
     @AppStorage("sign.installationMethod") private var _installationMethod: Int = 0
-	@AppStorage("sign.serverMethod") private var _serverMethod: Int = 1
-	@State private var _isWebviewPresenting = false
+	@StateObject private var _prompt = InstallPrompt()
     @State private var progressTask: Task<Void, Never>?
 	
 	var app: AppInfoPresentable
@@ -39,22 +38,46 @@ struct InstallPreviewView: View {
 	
 	// MARK: Body
 	var body: some View {
-		ZStack {
+		VStack(spacing: 0) {
+			Spacer(minLength: 0)
 			InstallProgressView(app: app, viewModel: viewModel)
+			Text(app.name ?? .localized("Unknown"))
+				.font(.title2.weight(.semibold))
+				.lineLimit(1)
+				.padding(.top, 22)
 			_status()
-		}
-		.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
-		.sheet(isPresented: $_isWebviewPresenting) {
-			SafariRepresentableView(url: installer.pageEndpoint).ignoresSafeArea()
-		}
-		.onReceive(viewModel.$status) { newStatus in
-			if case .ready = newStatus {
-				if _serverMethod == 0 {
-					UIApplication.shared.open(URL(string: installer.iTunesLink)!)
-				} else if _serverMethod == 1 {
-					_isWebviewPresenting = true
+			Spacer(minLength: 0)
+			HStack(spacing: 10) {
+				if viewModel.isCompleted {
+					if let id = app.identifier {
+						Button {
+							UIApplication.openApp(with: id)
+						} label: {
+							Text(.localized("Open")).fontWeight(.semibold).frame(maxWidth: .infinity)
+						}
+						.prominent()
+					}
 				}
+				Button {
+					dismiss()
+				} label: {
+					Text(viewModel.isCompleted ? .localized("Done") : .localized("Cancel")).frame(maxWidth: .infinity)
+				}
+				.glassButton()
 			}
+			.controlSize(.large)
+			.frame(maxWidth: 420)
+		}
+		.padding(24)
+		.frame(maxWidth: .infinity, maxHeight: .infinity)
+		.background { Ambience(image: AppIcons.image(for: app)) }
+		.accent(AppIcons.image(for: app).flatMap { Color(icon: $0) })
+		.animation(.smooth, value: viewModel.isCompleted)
+		.presentationDetents([.height(340)])
+		.presentationDragIndicator(.visible)
+		.installPrompt(_prompt, page: installer.pageEndpoint)
+		.onReceive(viewModel.$status) { newStatus in
+			if case .ready = newStatus { _prompt.ask(installer) }
             
             if case .installing = newStatus {
                 if progressTask == nil {
@@ -65,9 +88,7 @@ struct InstallPreviewView: View {
                 }
             }
 			
-			if case .sendingPayload = newStatus, _serverMethod == 1 {
-				_isWebviewPresenting = false
-			}
+			if case .sendingPayload = newStatus { _prompt.stop() }
             
             switch newStatus {
             case .completed, .broken(_):
@@ -83,6 +104,7 @@ struct InstallPreviewView: View {
 			BackgroundAudioManager.shared.start()
 		}
 		.onDisappear {
+            _prompt.stop()
             progressTask?.cancel()
             progressTask = nil
 			BackgroundAudioManager.shared.stop()
@@ -91,11 +113,11 @@ struct InstallPreviewView: View {
 	
 	@ViewBuilder
 	private func _status() -> some View {
-		Label(viewModel.statusLabel, systemImage: viewModel.statusImage)
-			.padding()
-			.labelStyle(.titleAndIcon)
-			.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
-			.animation(.smooth, value: viewModel.statusImage)
+		Text(viewModel.statusLabel)
+			.foregroundStyle(.secondary)
+			.contentTransition(.opacity)
+			.animation(.smooth, value: viewModel.statusLabel)
+			.padding(.top, 4)
 	}
 	
 	private func _install() {

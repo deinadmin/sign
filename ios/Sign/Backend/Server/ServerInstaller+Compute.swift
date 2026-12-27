@@ -54,6 +54,11 @@ extension ServerInstaller {
 		_iTunesLink(with: externalServerLink)
 	}
 	
+	/// Makes iOS ask whether to install the app.
+	var installLink: URL? {
+		URL(string: Self.getServerMethod() == 1 ? iTunesLinkExternal : iTunesLink)
+	}
+	
 	private func _iTunesLink(with url: String) -> String {
 		return "itms-services://?action=download-manifest&url=\(url)"
 	}

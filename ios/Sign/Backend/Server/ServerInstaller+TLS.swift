@@ -78,8 +78,11 @@ extension ServerInstaller {
 			return nil
 		}
 		
-		return try? String(contentsOf: url, encoding: .utf8)
-			.trimmingCharacters(in: .whitespacesAndNewlines)
+		guard let name = try? String(contentsOf: url, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines) else {
+			return nil
+		}
+		// The certificate is for "*.backloop.dev". Every name below it points to this device.
+		return name.hasPrefix("*.") ? "sign" + name.dropFirst() : name
 	}
 }
 
