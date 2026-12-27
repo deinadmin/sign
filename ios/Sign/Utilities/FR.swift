@@ -196,9 +196,9 @@ enum FR {
 	) {
 		guard let url = URL(string: urlString) else { return }
 		
-		NBFetchService().fetch<ASRepository>(from: url) { (result: Result<ASRepository, Error>) in
-			switch result {
-			case .success(let data):
+		Task { @MainActor in
+			do {
+				let data = try await SourcesViewModel.shared.store.add(url)
 				let id = data.id ?? url.absoluteString
 				
 				if !Storage.shared.sourceExists(id) {
@@ -206,14 +206,10 @@ enum FR {
 						competion()
 					}
 				} else {
-					DispatchQueue.main.async {
-						UIAlertController.showAlertWithOk(title: "Error", message: "Repository already added.")
-					}
+					UIAlertController.showAlertWithOk(title: "Error", message: "Repository already added.")
 				}
-			case .failure(let error):
-				DispatchQueue.main.async {
-					UIAlertController.showAlertWithOk(title: "Error", message: error.localizedDescription)
-				}
+			} catch {
+				UIAlertController.showAlertWithOk(title: "Error", message: error.localizedDescription)
 			}
 		}
 	}

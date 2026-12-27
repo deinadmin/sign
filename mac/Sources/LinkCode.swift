@@ -13,7 +13,7 @@ struct LinkCode: View {
             ZStack {
                 RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.white)
                 if let code = link?.code {
-                    QRCode(rows: code, label: label).padding(18).transition(.blurReplace)
+                    QRCode(rows: code, label: label).padding(18).transition(.opacity)
                 } else if link?.status == "failed" {
                     VStack(spacing: 10) {
                         Image(systemName: "wifi.exclamationmark").font(.largeTitle)

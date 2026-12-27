@@ -84,9 +84,7 @@ final class AppFileHandler: NSObject, @unchecked Sendable {
 				if let download = download {
 					DispatchQueue.main.async {
 						download.unpackageProgress = progress
-                        if #available(iOS 26.0, *) {
-                            BackgroundTaskManager.shared.updateProgress(for: download.id, progress: download.overallProgress)
-                        }
+                        DownloadManager.shared.showProgress(of: download)
 					}
 				}
 			}
@@ -103,9 +101,7 @@ final class AppFileHandler: NSObject, @unchecked Sendable {
 			if let download = download {
 				DispatchQueue.main.async {
 					download.unpackageProgress = progress
-                    if #available(iOS 26.0, *) {
-                        BackgroundTaskManager.shared.updateProgress(for: download.id, progress: download.overallProgress)
-                    }
+                    DownloadManager.shared.showProgress(of: download)
 				}
 			}
 			let destinationPath = _uniqueWorkDir.appendingPathComponent(entry.path)

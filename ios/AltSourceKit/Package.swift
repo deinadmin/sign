@@ -6,8 +6,8 @@ import PackageDescription
 let package = Package(
     name: "AltSourceKit",
 	platforms: [
-		.iOS(.v14),
-		.tvOS(.v14),
+		.iOS(.v15),
+		.tvOS(.v15),
 		.macOS("14.0"),
 		.custom("xros", versionString: "1.3")
 	],
@@ -22,6 +22,8 @@ let package = Package(
         // Targets can depend on other targets in this package and products from dependencies.
         .target(
             name: "AltSourceKit"),
-
+        .testTarget(
+            name: "AltSourceKitTests",
+            dependencies: ["AltSourceKit"]),
     ]
 )

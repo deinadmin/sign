@@ -1,7 +1,11 @@
-"""Live device list and direct installation through Xcode's devicectl."""
+"""Live device list and direct installation through Xcode's devicectl, and installation on this Mac."""
+import functools
+import glob
 import json
 import os
+import plistlib
 import re
+import shutil
 import subprocess
 import tempfile
 import threading
@@ -121,3 +125,72 @@ class Install:
     def cancel(self):
         if self._proc and self._proc.poll() is None:
             self._proc.terminate()
+
+
+@functools.lru_cache(maxsize=1)
+def this_mac():
+    """This Mac as a device for iOS apps. None if it cannot run them (Intel)."""
+    def ask(*cmd):
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=20).stdout.strip()
+    try:
+        if ask("/usr/sbin/sysctl", "-n", "hw.optional.arm64") != "1":
+            return None
+        hw = json.loads(ask("/usr/sbin/system_profiler", "SPHardwareDataType", "-json"))["SPHardwareDataType"][0]
+        return {"udid": hw["provisioning_UDID"], "model": hw.get("machine_name", "Mac"), "type": hw.get("machine_model", ""),
+                "os": ask("/usr/bin/sw_vers", "-productVersion")}
+    except (OSError, ValueError, LookupError, subprocess.TimeoutExpired):
+        return None
+
+
+class MacInstall:
+    """Installs an IPA on this Mac, with the installer of macOS that also opens IPA files from the Finder."""
+    INSTALLER = "/System/Library/CoreServices/Applications/iOS App Installer.app"
+    APPS = "/Applications"
+
+    def __init__(self, path, bundle_id, tmp):
+        self.state, self.detail = "running", ""
+        self._path, self._bundle_id, self._tmp = path, bundle_id, tmp
+        threading.Thread(target=self._run, daemon=True).start()
+
+    def installed(self):
+        """What changes when the app is installed, or installed again."""
+        found = set()
+        for info in glob.glob(os.path.join(glob.escape(self.APPS), "*.app", "Wrapper", "*.app", "Info.plist")):
+            try:
+                with open(info, "rb") as f:
+                    if plistlib.load(f).get("CFBundleIdentifier") == self._bundle_id:
+                        s = os.stat(info)
+                        found.add((info, s.st_ino, s.st_ctime_ns))
+            except (OSError, ValueError, plistlib.InvalidFileException):
+                continue
+        return found
+
+    def _run(self):
+        try:
+            # The installer offers to move the file to the Trash afterwards. That must not be the one in the library.
+            copy = os.path.join(self._tmp, os.path.basename(self._path))
+            if subprocess.run(["/bin/cp", "-c", self._path, copy], capture_output=True).returncode:
+                shutil.copy(self._path, copy)  # the library is on another volume
+            before = self.installed()
+            opened = subprocess.Popen(["/usr/bin/open", "-W", "-n", "-a", self.INSTALLER, copy], stdin=subprocess.DEVNULL,
+                                      stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+            while True:
+                try:
+                    opened.wait(1)
+                    ended = True
+                except subprocess.TimeoutExpired:
+                    ended = False
+                if self.installed() - before:
+                    self.state = "done"  # the installer may still ask about the file
+                    opened.wait()
+                    return
+                if ended:
+                    self.detail, self.state = "macOS did not install the app", "failed"
+                    return
+        except OSError as e:
+            self.detail, self.state = str(e), "failed"
+        finally:
+            shutil.rmtree(self._tmp, ignore_errors=True)
+
+    def cancel(self):
+        """The installer has its own window with a button for that."""

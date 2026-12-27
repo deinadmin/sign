@@ -18,7 +18,7 @@ class BackgroundTaskManager: ObservableObject {
     private var activeTasks: [String: BGContinuedProcessingTask] = [:]
     private var registeredTasks: Set<String> = []
     
-    func startTask(for downloadId: String, filename: String) {
+    func startTask(for downloadId: String, title: String) {
         let taskIdentifier = "\(baseId).\(downloadId.md5)"
         
         if !registeredTasks.contains(taskIdentifier) {
@@ -36,7 +36,7 @@ class BackgroundTaskManager: ObservableObject {
             self.registeredTasks.insert(taskIdentifier)
         }
         
-        let request = BGContinuedProcessingTaskRequest(identifier: taskIdentifier, title: filename, subtitle: .localized("Downloading"))
+        let request = BGContinuedProcessingTaskRequest(identifier: taskIdentifier, title: title, subtitle: .localized("Downloading"))
         request.strategy = .queue
         do {
             try BGTaskScheduler.shared.submit(request)

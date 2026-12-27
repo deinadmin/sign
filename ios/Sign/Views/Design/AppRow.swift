@@ -4,9 +4,12 @@
 //
 
 import SwiftUI
+import CoreData
 
 /// A row with an app: icon, name, detail and what can be done with it.
 struct AppRow<Detail: View, Trailing: View>: View {
+	@Environment(\.isAppGrid) private var isGrid
+
 	let app: AppInfoPresentable
 	/// Nil while apps are being selected. The list handles the taps then.
 	let open: (() -> Void)?
@@ -14,16 +17,27 @@ struct AppRow<Detail: View, Trailing: View>: View {
 	@ViewBuilder var trailing: Trailing
 
 	var body: some View {
+		if isGrid {
+			_row
+				.surface()
+				.contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 22, style: .continuous))
+		} else {
+			_row
+				.padding(.vertical, 4)
+				.liftsWholeRow()
+		}
+	}
+
+	private var _row: some View {
 		HStack(spacing: 8) {
 			if let open {
 				Button(action: open) { _label }.buttonStyle(.plain)
 				trailing
 			} else {
-				_label
+				// The grid shows its checkmark there.
+				_label.padding(.trailing, isGrid ? 36 : 0)
 			}
 		}
-		.padding(.vertical, 4)
-		.liftsWholeRow()
 	}
 
 	private var _label: some View {
@@ -41,6 +55,111 @@ struct AppRow<Detail: View, Trailing: View>: View {
 		}
 		.frame(maxWidth: .infinity, alignment: .leading)
 		.contentShape(Rectangle())
+	}
+}
+
+// MARK: - Collection
+
+private struct AppGridKey: EnvironmentKey {
+	static let defaultValue = false
+}
+
+extension EnvironmentValues {
+	/// Apps are cards in a grid instead of rows in a list.
+	var isAppGrid: Bool {
+		get { self[AppGridKey.self] }
+		set { self[AppGridKey.self] = newValue }
+	}
+}
+
+extension Optional where Wrapped == UserInterfaceSizeClass {
+	/// The iPad shows apps in two columns, unless its window is as narrow as an iPhone.
+	var showsAppGrid: Bool { self == .regular && UIDevice.current.userInterfaceIdiom == .pad }
+}
+
+/// The apps of the library: a list on the iPhone, two columns on the iPad.
+struct AppCollection<App: NSManagedObject & AppInfoPresentable, Notice: View, Row: View>: View {
+	@Environment(\.horizontalSizeClass) private var horizontalSizeClass
+	@Environment(\.accent) private var accent
+
+	let apps: [App]
+	@Binding var state: LibraryState
+	/// Above the apps, if there is something to say.
+	let notice: Notice?
+	@ViewBuilder let row: (App) -> Row
+
+	var body: some View {
+		Group {
+			if horizontalSizeClass.showsAppGrid { _grid } else { _list }
+		}
+		.overlay {
+			if apps.isEmpty, !state.searchText.isEmpty {
+				EmptyState(title: .localized("No Results"), symbol: "magnifyingglass", text: state.searchText)
+			}
+		}
+	}
+
+	/// Those of the table in the store.
+	private var _insets: EdgeInsets { EdgeInsets(top: 15, leading: 20, bottom: 15, trailing: 20) }
+
+	private var _list: some View {
+		List(selection: $state.selected) {
+			if let notice {
+				Section { notice.padding(.vertical, 4) }
+					.listRowInsets(_insets)
+					.listSectionSeparator(.hidden, edges: .top)
+			}
+			Section {
+				ForEach(apps, id: \.objectID) { app in
+					row(app).tag(app.uuid ?? "")
+				}
+			}
+			.listRowInsets(_insets)
+			.listSectionSeparator(.hidden, edges: .top)
+		}
+		.listStyle(.plain)  // like the store
+		.scrollContentBackground(.hidden)
+		.column()
+		.environment(\.editMode, $state.editMode)
+	}
+
+	private var _grid: some View {
+		ScrollView {
+			VStack(spacing: 12) {
+				if let notice { notice.surface() }
+				LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top), count: 2), spacing: 12) {
+					ForEach(apps, id: \.objectID) { app in
+						row(app).overlay {
+							if state.editMode.isEditing { _selection(of: app) }
+						}
+					}
+				}
+			}
+			.padding(.horizontal, 20)
+			.padding(.vertical, 12)
+			.frame(maxWidth: 1100)
+			.frame(maxWidth: .infinity)
+		}
+		.environment(\.isAppGrid, true)
+	}
+
+	/// Covers the whole card, so that a tap anywhere selects it.
+	private func _selection(of app: App) -> some View {
+		let id = app.uuid ?? ""
+		let isSelected = state.selected.contains(id)
+		return Button {
+			if isSelected { state.selected.remove(id) } else { state.selected.insert(id) }
+		} label: {
+			Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+				.font(.title2)
+				.foregroundStyle(isSelected ? AnyShapeStyle(accent) : AnyShapeStyle(.tertiary))
+				.padding(.trailing, 16)
+				.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
+				.contentShape(Rectangle())
+		}
+		.buttonStyle(.plain)
+		.accessibilityLabel(Text(verbatim: app.name ?? .localized("Unknown")))
+		.accessibilityAddTraits(isSelected ? .isSelected : [])
 	}
 }
 

@@ -45,6 +45,7 @@ class Library(unittest.TestCase):
     def test_adopt(self):
         for path in (("certs", "a", "a.p12"), ("certs", "a", "password.txt"), ("certs", "b.p12"), ("other", "c.p12"),
                      ("other", "c.mobileprovision"), ("signed", "App 1.0.ipa"), ("tweaks", "T.dylib"),
+                     ("downloads", "Raw.ipa"), ("downloads", ".store.json"), ("downloads", "Raw.ipa.partial"),
                      ("tweaks", ".DS_Store"), ("state.json",), ("sources.json",), ("notes.txt",)):
             self.write("old", *path)
         self.write("new", "signed", "App 1.0.ipa")
@@ -54,10 +55,10 @@ class Library(unittest.TestCase):
         old, new = os.path.join(self.tmp, "old"), os.path.join(self.tmp, "new")
         code = "import json; from signcli import library; print(json.dumps(library.inspect(%r))); library.adopt(%r)" % (old, old)
         counts = json.loads(self.run_core(code, SIGN_LIBRARY=new))
-        self.assertEqual(counts, {"certificates": 3, "tweaks": 1, "apps": 1})
+        self.assertEqual(counts, {"certificates": 3, "tweaks": 1, "apps": 2})
         found = sorted(os.path.relpath(os.path.join(d, n), new) for d, _, names in os.walk(new) for n in names)
         self.assertEqual(found, ["certs/a/a.p12", "certs/a/password.txt", "certs/b.p12", "certs/other/c.mobileprovision",
-                                 "certs/other/c.p12", "signed/App 1.0.ipa", "sources.json", "state.json", "tweaks/T.dylib"])
+                                 "certs/other/c.p12", "downloads/.store.json", "downloads/Raw.ipa", "signed/App 1.0.ipa", "sources.json", "state.json", "tweaks/T.dylib"])
         self.assertEqual(os.stat(os.path.join(new, "certs", "b.p12")).st_mode & 0o777, 0o600)
         with open(kept) as f:
             self.assertEqual(f.read(), "newer")

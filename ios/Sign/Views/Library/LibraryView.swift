@@ -5,6 +5,7 @@
 
 import SwiftUI
 import CoreData
+import NimbleViews
 
 /// The two kinds of apps in the library.
 enum Shelf: String, CaseIterable {
@@ -12,7 +13,7 @@ enum Shelf: String, CaseIterable {
 
 	var title: String {
 		switch self {
-		case .downloaded: .localized("Downloaded")
+		case .downloaded: .localized("Imported")
 		case .signed: .localized("Signed")
 		}
 	}
@@ -44,6 +45,7 @@ struct BulkSelection: Identifiable {
 // MARK: - View
 /// All apps on this device: the ones that wait to be signed, and the ones that are ready to install.
 struct LibraryView: View {
+	@Environment(\.horizontalSizeClass) private var _horizontalSizeClass
 	@ObservedObject private var _router = Router.shared
 
 	@State private var _state = LibraryState()
@@ -63,7 +65,7 @@ struct LibraryView: View {
 	// MARK: Body
 	var body: some View {
 		NavigationStack {
-			// The lists change at once. While one fades into the other, the title of the page would disappear.
+			// The lists change at once, and `PageSlide` moves what is in them. If they moved themselves, the title of the page would disappear.
 			ZStack {
 				switch _shelf {
 				case .downloaded:
@@ -73,7 +75,9 @@ struct LibraryView: View {
 				}
 			}
 			.frame(maxWidth: .infinity, maxHeight: .infinity)
-			.background(Color(uiColor: .systemGroupedBackground))
+			.background { PageSlide(page: Shelf.allCases.firstIndex(of: _shelf) ?? 0) }
+			// As in the store: only the cards of the iPad need a darker page.
+			.background(Color(uiColor: _horizontalSizeClass.showsAppGrid ? .systemGroupedBackground : .systemBackground))
 			.topBar {
 				if !_isEmpty { _switch.transition(.opacity) }
 			}
@@ -114,6 +118,7 @@ struct LibraryView: View {
 			selection: $_router.shelf
 		)
 		.disabled(_state.editMode.isEditing)
+		.barCapsule()
 		.frame(maxWidth: 420)
 		.padding(.horizontal, 16)
 		// The title bar and the search field above already have the same space at their bottom.
@@ -141,7 +146,7 @@ private struct _Search: ViewModifier {
 	let isOn: Bool
 
 	func body(content: Content) -> some View {
-		if isOn { content.searchable(text: $text) } else { content }
+		if isOn { content.searchable(text: $text, placement: .platform()) } else { content }
 	}
 }
 
@@ -179,6 +184,10 @@ struct SelectionToolbar: ToolbarContent {
 					.fontWeight(.semibold)
 					.prominent()
 					.disabled(state.selected.isEmpty)
+			}
+			// Without it, the system can put the main button on one glass surface with "Done" while it is disabled.
+			if #available(iOS 26.0, *) {
+				ToolbarSpacer(.fixed, placement: .topBarTrailing)
 			}
 			// Next to the tabs of the iPad there is only space for one of them.
 			BarItem(placement: UIDevice.current.userInterfaceIdiom == .pad ? .topBarLeading : .topBarTrailing) {

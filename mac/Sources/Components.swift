@@ -41,13 +41,13 @@ struct Ambience: View {
 
     var body: some View {
         GeometryReader { space in
-            if let image {
-                Image(nsImage: image).resizable()
-                    .frame(width: space.size.width * 0.9, height: 260)
-                    .blur(radius: 90)
+            if let image, let glow = IconCache.glow(of: image) {
+                Image(nsImage: glow).resizable()
+                    .frame(width: space.size.width * 0.9 + 2 * IconCache.glowMargin, height: 260 + 2 * IconCache.glowMargin)
                     .saturation(1.4)
                     .opacity(0.32)
                     .position(x: space.size.width / 2, y: 40)
+                    .id(ObjectIdentifier(image))  // fades between two layers instead of drawing every step in between
                     .transition(.opacity)
             }
         }
@@ -141,15 +141,16 @@ struct EmptyState: View {
 }
 
 extension View {
-    /// An even blur behind the whole toolbar. It stays where it is while pages move below it.
+    /// A clear title bar. What scrolls below it gets more and more blurred towards the top edge.
+    /// It stays where it is while pages move below it.
     func titleBar() -> some View {
         scrollEdgeEffectHidden(for: .top)
             .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
-            .overlay(alignment: .top) {
-                Color.clear.frame(height: 0)
-                    .background(alignment: .bottom) { Divider().opacity(0.6) }
-                    .background(.regularMaterial, ignoresSafeAreaEdges: .top)
-                    .allowsHitTesting(false)
+            .overlay {
+                GeometryReader { space in
+                    let bar = space.safeAreaInsets.top
+                    ProgressiveBlur().frame(height: bar + 14).offset(y: -bar)
+                }
             }
     }
 
@@ -162,6 +163,9 @@ extension View {
             .overlay { RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(.primary.opacity(0.07)) }
     }
 
+    /// An app in the store or in the library. If it can be clicked, it gets a bit lighter or darker below the pointer.
+    func card(isButton: Bool = true) -> some View { modifier(Card(isButton: isButton)) }
+
     /// Rounds glass buttons in the content like the ones in the toolbar. macOS gives them small corners by default.
     func pill() -> some View { buttonBorderShape(.capsule).controlSize(.large) }
 
@@ -173,6 +177,25 @@ private struct Prominent: ViewModifier {
     @Environment(\.accent) private var accent
 
     func body(content: Content) -> some View { content.buttonStyle(.glassProminent).tint(accent) }
+}
+
+private struct Card: ViewModifier {
+    let isButton: Bool
+    @State private var isHovering = false
+
+    func body(content: Content) -> some View {
+        content
+            .padding(14)
+            .frame(maxWidth: .infinity, minHeight: 84)
+            .background {
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .fill(.primary.opacity(isButton && isHovering ? 0.05 : 0))
+                    .animation(.smooth(duration: 0.15), value: isHovering)
+            }
+            .surface()
+            .contentShape(.rect(cornerRadius: 20))
+            .onHover { isHovering = $0 }
+    }
 }
 
 private struct Column: ViewModifier {

@@ -93,7 +93,7 @@ public struct ASRepository: Sendable, Decodable, Hashable, Identifiable {
             )
         }
         
-        self.apps = apps
+        self.apps = App.identified(apps)
         self.featuredApps =
             try container.decodeIfPresent([App.ID].self, forKey: .featuredApps) ?? []
         self.news = try container.decodeIfPresent([News].self, forKey: .news) ?? []
@@ -141,7 +141,8 @@ public struct ASRepository: Sendable, Decodable, Hashable, Identifiable {
 
 extension ASRepository {
     public struct App: Sendable, Decodable, Hashable, Identifiable {
-        public var uuid = UUID()
+        /// Tells the apps of one source apart, and stays the same when the source is loaded again.
+        public internal(set) var key = ""
         
         public var id: String?
         public var name: String?
@@ -381,7 +382,27 @@ extension ASRepository {
         
         // "UNIQUE" hahaha
         public var currentUniqueId: String {
-            "\(id ?? uuid.uuidString).\(downloadURL?.absoluteString ?? uuid.uuidString)"
+            "\(id ?? key).\(downloadURL?.absoluteString ?? key)"
+        }
+
+        /// Some sources list every version as an app of its own, hundreds with the same identifier. Those are told
+        /// apart by their file, so that a new version in front does not make all the others look changed.
+        static func identified(_ apps: [App]) -> [App] {
+            func name(_ app: App) -> String { app.id ?? app.name ?? "" }
+            var count: [String: Int] = [:], used: Set<String> = []
+            for app in apps { count[name(app), default: 0] += 1 }
+            used.reserveCapacity(apps.count)
+            return apps.map { app in
+                let name = name(app)
+                let base = count[name] == 1 ? name : "\(name) \(app.currentDownloadUrl?.absoluteString ?? app.currentVersion ?? "")"
+                var app = app, number = 2
+                app.key = base
+                while !used.insert(app.key).inserted {
+                    app.key = "\(base) \(number)"
+                    number += 1
+                }
+                return app
+            }
         }
 
         public struct Version: Decodable, Hashable, Identifiable, Comparable, Sendable {
@@ -506,7 +527,7 @@ extension ASRepository {
             private var _permissions: [String: String]
             
             public var privacyArray: [Privacy] {
-                _permissions.map { Privacy(name: $0.key, usageDescription: $0.value) }
+                _permissions.sorted { $0.key < $1.key }.map { Privacy(name: $0.key, usageDescription: $0.value) }
             }
             
             public init(from decoder: any Decoder) throws {
@@ -615,16 +636,23 @@ public struct DateParsed: Codable, Equatable, Hashable, Comparable, Sendable {
             )
         }
         
-        // timestamp (e.g., 1699999999.0)
-        if let timestamp = try? container.decode(Double.self) {
+        // Strings first: nearly all dates are strings, and a failed attempt is slow.
+        guard let string = try? container.decode(String.self) else {
+            // timestamp (e.g., 1699999999.0)
+            let timestamp = try container.decode(Double.self)
             self.date = Date(timeIntervalSince1970: timestamp)
             self.rawDate = .number(timestamp)
             return
         }
         
         // string formats
-        let dateString = try container.decode(String.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        let dateString = string.trimmingCharacters(in: .whitespacesAndNewlines)
         self.rawDate = .string(dateString)
+        
+        if let date = Self.quickDate(dateString) {
+            self.date = date
+            return
+        }
         
         // ISO8601 formatters
         for formatter in Self.isoFormatters {
@@ -654,10 +682,76 @@ public struct DateParsed: Codable, Equatable, Hashable, Comparable, Sendable {
         )
     }
     
+    /// Reads "2026-12-27" and "2026-12-27T17:48:46Z" (also with fractions or an offset like +01:00).
+    /// The formatters need so long that sources with thousands of apps took seconds. They get everything else.
+    static func quickDate(_ string: String) -> Date? {
+        var string = string
+        return string.withUTF8 { text -> Date? in
+            func number(_ start: Int, _ length: Int) -> Int? {
+                guard start + length <= text.count else { return nil }
+                var value = 0
+                for byte in text[start..<start + length] {
+                    guard (48...57).contains(byte) else { return nil }
+                    value = value * 10 + Int(byte) - 48
+                }
+                return value
+            }
+            func has(_ character: Unicode.Scalar, at index: Int) -> Bool {
+                index < text.count && text[index] == UInt8(ascii: character)
+            }
+            guard
+                let year = number(0, 4), has("-", at: 4), let month = number(5, 2), has("-", at: 7), let day = number(8, 2),
+                year >= 1900, (1...12).contains(month)
+            else { return nil }
+            let isLeap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
+            let days = [31, isLeap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+            guard (1...days[month - 1]).contains(day) else { return nil }
+            
+            // Days since 1970, counted in years that start in March.
+            let shifted = month > 2 ? year : year - 1
+            let era = shifted / 400, yearOfEra = shifted - era * 400  // the calendar repeats every 400 years
+            let dayOfYear = (153 * (month + (month > 2 ? -3 : 9)) + 2) / 5 + day - 1
+            let dayOfEra = yearOfEra * 365 + yearOfEra / 4 - yearOfEra / 100 + dayOfYear
+            var seconds = Double((era * 146_097 + dayOfEra - 719_468) * 86_400)
+            if text.count == 10 { return Date(timeIntervalSince1970: seconds) }
+            
+            guard
+                has("T", at: 10), let hour = number(11, 2), has(":", at: 13), let minute = number(14, 2), has(":", at: 16),
+                let second = number(17, 2), hour < 24, minute < 60, second < 60
+            else { return nil }
+            seconds += Double(hour * 3600 + minute * 60 + second)
+            
+            var index = 19
+            if has(".", at: index) {
+                index += 1
+                // ISO8601DateFormatter reads milliseconds and drops the rest.
+                var unit = 100, milliseconds = 0
+                let start = index
+                while let digit = number(index, 1) {
+                    milliseconds += digit * unit
+                    unit /= 10
+                    index += 1
+                }
+                guard index > start else { return nil }
+                seconds += Double(milliseconds) / 1000
+            }
+            if has("Z", at: index), text.count == index + 1 { return Date(timeIntervalSince1970: seconds) }
+            guard
+                has("+", at: index) || has("-", at: index), text.count == index + 6, has(":", at: index + 3),
+                let hours = number(index + 1, 2), let minutes = number(index + 4, 2), hours < 24, minutes < 60
+            else { return nil }
+            let offset = Double(hours * 3600 + minutes * 60)
+            return Date(timeIntervalSince1970: has("+", at: index) ? seconds - offset : seconds + offset)
+        }
+    }
+    
     public func encode(to encoder: Encoder) throws {
         var container = encoder.singleValueContainer()
         try container.encode(date)
     }
+    
+    /// Equal dates have equal hashes, also if they are written differently.
+    public func hash(into hasher: inout Hasher) { hasher.combine(date) }
     
     public static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.date == rhs.date

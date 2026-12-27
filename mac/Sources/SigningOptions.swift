@@ -85,7 +85,7 @@ struct Contents: Decodable {
         let name, file: String
         let data: Data
         var id: String { file }
-        var image: NSImage? { NSImage(data: data) }
+        var image: NSImage? { IconCache.image(data) }
     }
 
     let dylibs, frameworks, plugins: [String]

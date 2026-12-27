@@ -61,6 +61,7 @@ class Bridge:
         self.awake = threading.Event()  # set while there is something to report
         self.last = {}
         self.busy = threading.Lock()  # one signing or unpacking job at a time
+        self.importing = threading.Lock()
 
     def send(self, **msg):
         line = json.dumps(msg, separators=(",", ":")) + "\n"
@@ -161,14 +162,23 @@ class Bridge:
                 "build": app.build, "minOS": app.min_ios, "size": app.size, "extensions": len(app.extensions),
                 "hasWatch": app.has_watch, "encrypted": app.encrypted, "icon": b64(app.icon)}
 
-    def do_ipa_recent(self):
+    def do_imported_list(self):
         out = []
-        for path in core.recent_ipas(scan=False)[:4]:
+        for path in core.imported_files():
             try:
-                out.append(self.describe(ipa.App(path)))
+                out.append(dict(self.describe(ipa.App(path)), date=os.path.getmtime(path)))
             except (SignError, OSError):
                 continue
-        return out
+        return {"items": out}
+
+    def do_imported_add(self, path):
+        with self.importing:
+            return core.import_ipa(path)
+
+    def do_imported_delete(self, path):
+        if path not in core.imported_files():
+            raise SignError("This file no longer exists.")
+        trash(path)
 
     def do_ipa_open(self, path):
         if not core.is_ipa(path):
@@ -226,9 +236,16 @@ class Bridge:
         for path in core.signed_files():
             try:
                 app = ipa.App(path)
-                out.append(dict(self.describe(app), date=os.path.getmtime(path), installable=app.installable))
+                item = dict(self.describe(app), date=os.path.getmtime(path), installable=app.installable)
             except (SignError, OSError):
                 continue
+            try:
+                profile = certs.Profile(path, app.profile) if app.profile else None
+            except Exception:  # an app with a broken profile still belongs in the list
+                profile = None
+            if profile:
+                item.update(expires=calendar.timegm(profile.expires.timetuple()), profile=profile.digest[:16])
+            out.append(item)
         return {"folder": SIGNED, "items": out}
 
     def do_signed_open(self, path):
@@ -281,7 +298,15 @@ class Bridge:
         if s.profile and not s.profile.allows(udid):
             raise SignError("This device is not in the profile.")
         if udid not in s.jobs or s.jobs[udid].state != "running":
-            s.jobs[udid] = devices.Install(udid, s.folder)
+            mac = devices.this_mac()
+            s.jobs[udid] = (devices.MacInstall(s.output, s.info["bundleID"], workdir()) if mac and mac["udid"] == udid
+                            else devices.Install(udid, s.folder))
+
+    def do_mac_info(self):
+        """This Mac in the form of the devices in the event. None if it cannot run iOS apps."""
+        mac = devices.this_mac()
+        return mac and {"id": mac["udid"], "name": "This Mac", "model": mac["model"], "type": mac["type"], "os": mac["os"],
+                        "online": True, "link": ""}
 
     def do_install_close(self):
         s, self.session = self.session, None

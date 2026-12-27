@@ -55,7 +55,7 @@ struct OptionSections: View {
             } label: {
                 label("Signature", options.needsCertificate ? nil : "iOS does not install the app like this. Use it for jailbroken devices or to sign it elsewhere.")
             }
-            Toggle("Move the original IPA to the Trash afterwards", isOn: $options.removeOriginal)
+            Toggle("Move the imported app to the Trash afterwards", isOn: $options.removeOriginal)
         }
     }
 
@@ -127,7 +127,7 @@ struct ContentsSheet: View {
     }
 }
 
-private struct FormSheet<Content: View>: View {
+struct FormSheet<Content: View>: View {
     @Environment(\.accent) private var accent
     @Environment(\.dismiss) private var dismiss
     let title: String
@@ -210,6 +210,7 @@ struct SettingsView: View {
             }
         }
         .toggleStyle(Switch(color: .brand))
+        .titleBar()
         .frame(width: 560, height: 620)
     }
 }

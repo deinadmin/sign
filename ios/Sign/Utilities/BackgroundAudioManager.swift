@@ -11,11 +11,16 @@ class BackgroundAudioManager {
     static let shared = BackgroundAudioManager()
     private let _engine = AVAudioEngine()
     
+    enum User { case install, download }
+    /// Installing and downloading can happen at the same time. The audio runs until both are done.
+    private var _users: Set<User> = []
 
     private init() {}
 
-    func start() {
+    func start(for user: User = .install) {
         guard OptionsManager.shared.options.backgroundAudio else { return }
+        _users.insert(user)
+        guard !_engine.isRunning else { return }
         do {
             let session = AVAudioSession.sharedInstance()
 
@@ -37,7 +42,9 @@ class BackgroundAudioManager {
         }
     }
 
-    func stop() {
+    func stop(for user: User = .install) {
+        _users.remove(user)
+        guard _users.isEmpty else { return }
         _engine.stop()
         try? AVAudioSession.sharedInstance().setActive(false)
     }

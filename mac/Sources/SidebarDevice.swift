@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Gray symbol: reachable for installing. Green dot: paired, syncs through Cloudflare.
+/// Symbol at the end: reachable for installing. Green dot: paired, syncs through Cloudflare.
 struct SidebarDevice: View {
     struct Entry: Identifiable {
         let device: Device?
@@ -18,6 +18,7 @@ struct SidebarDevice: View {
         }
     }
 
+    @Environment(\.accent) private var accent
     let entry: Entry
     @State private var isOpen = false
 
@@ -38,9 +39,8 @@ struct SidebarDevice: View {
                 }
                 if entry.phone != nil { Circle().fill(.green).frame(width: 7, height: 7) }
             }
-        } icon: { Image(systemName: entry.symbol) }
+        } icon: { Image(systemName: entry.symbol).foregroundStyle(accent) }
             .foregroundStyle(entry.isOnline || entry.phone != nil ? .primary : .secondary)
-            .listItemTint(.monochrome)
             .selectionDisabled()
             .help(entry.notes.joined(separator: " · "))
             .accessibilityElement(children: .ignore)

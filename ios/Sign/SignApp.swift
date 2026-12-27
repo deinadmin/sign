@@ -6,6 +6,7 @@
 //
 
 import SwiftUI
+import BackgroundTasks
 import Nuke
 import OSLog
 import IDeviceSwift
@@ -33,7 +34,13 @@ struct SignApp: App {
 						.tint(accentColorManager.currentAccentColor)
 				}
 				.onChange(of: _scenePhase) { phase in
-					if phase == .active { _sync.activate() } else if phase == .background { _sync.deactivate() }
+					if phase == .active {
+						_sync.activate()
+						SourcesViewModel.shared.activate()
+					} else if phase == .background {
+						_sync.deactivate()
+						_scheduleUpdate()
+					}
 				}
 				.onReceive(accentColorManager.objectWillChange) { _ in
 					accentColorManager.updateGlobalTintColor()
@@ -43,6 +50,17 @@ struct SignApp: App {
 					if logsManager.isCapturing { logsManager.startCapture() }
 				}
 		}
+		.backgroundTask(.appRefresh(SourcesViewModel.backgroundTask)) {
+			await _scheduleUpdate()
+			await SourcesViewModel.shared.updateInBackground()
+		}
+	}
+	
+	/// Asks iOS to update the store later. When that happens depends on how often the app is used.
+	private func _scheduleUpdate() {
+		let request = BGAppRefreshTaskRequest(identifier: SourcesViewModel.backgroundTask)
+		request.earliestBeginDate = Date(timeIntervalSinceNow: 60 * 60)
+		try? BGTaskScheduler.shared.submit(request)
 	}
 	
 	private func _handleURL(_ url: URL) {
@@ -84,6 +102,7 @@ class AppDelegate: NSObject, UIApplicationDelegate {
         UserDefaults.standard.register(defaults: ["sign.serverMethod": 1])
         
         _createPipeline()
+        if #available(iOS 26.0, *) { DownloadActivities.shared.prepare() }
         _createSourcesDirectory()
         if !UserDefaults.standard.bool(forKey: "hasInitializedBuiltInSources") {
             _initializeBuiltInSources()

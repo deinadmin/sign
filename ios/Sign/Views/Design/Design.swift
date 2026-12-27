@@ -24,13 +24,17 @@ extension EnvironmentValues {
 
 extension View {
 	/// Colors a page and everything in it. Nil keeps the color from around it.
-	@ViewBuilder
-	func accent(_ color: Color?) -> some View {
-		if let color {
-			environment(\.accent, color).tint(color)
-		} else {
-			self
-		}
+	func accent(_ color: Color?) -> some View { modifier(Accented(color: color)) }
+}
+
+/// Without an `if`, because a page would be built anew and fade over itself once its color is known.
+private struct Accented: ViewModifier {
+	@Environment(\.accent) private var inherited
+
+	let color: Color?
+
+	func body(content: Content) -> some View {
+		content.environment(\.accent, color ?? inherited).tint(color ?? inherited)
 	}
 }
 
@@ -169,6 +173,9 @@ extension View {
 	func glassButton() -> some View { modifier(GlassButton()) }
 
 	/// Glass that can change its size and color, for buttons that turn into something else.
+	/// Behind a control in a `topBar`: flat like the search field below a large title, and glass once the page scrolls.
+	func barCapsule() -> some View { modifier(BarCapsule()) }
+
 	func glassCapsule(tint: Color? = nil) -> some View { modifier(GlassCapsule(tint: tint)) }
 
 	/// The floating capsule at the bottom edge. The lower the opacity, the more of the content behind it is visible.
@@ -197,6 +204,27 @@ private struct TopBar<Bar: View>: ViewModifier {
 	private final class Position: ObservableObject {
 		/// How much of the content is below the bar. Negative while the page is pulled beyond its top.
 		@Published var overlap: CGFloat = 0
+		/// The large title is gone, and what is in the bar floats above the page.
+		@Published var isFloating = false
+		private var _expanded = Page()
+
+		func follow(_ page: Page) {
+			if overlap != page.overlap { overlap = page.overlap }
+			// After the device was turned, the title has another height.
+			if page.width != _expanded.width || page.inset > _expanded.inset { _expanded = page }
+			// The title shrinks before the content moves below the bar.
+			let floats = page.overlap > 0.5 || _expanded.inset - page.inset > Self._titleHeight - 0.5
+			if isFloating != floats { isFloating = floats }
+		}
+
+		/// Of a large title, in every text size.
+		private static var _titleHeight: CGFloat { 52 }
+	}
+
+	private struct Page: Equatable {
+		var overlap: CGFloat = 0
+		var inset: CGFloat = 0
+		var width: CGFloat = 0
 	}
 
 	private struct Following: View {
@@ -204,6 +232,18 @@ private struct TopBar<Bar: View>: ViewModifier {
 		let bar: Bar
 
 		var body: some View {
+			if #available(iOS 26.0, *) {
+				bar
+					.frame(maxWidth: .infinity)
+					.environment(\.isBarFloating, position.isFloating)
+					.background { EdgeBlur() }
+					.offset(y: max(0, -position.overlap))
+			} else {
+				_solid
+			}
+		}
+
+		private var _solid: some View {
 			bar
 				.frame(maxWidth: .infinity)
 				.offset(y: max(0, -position.overlap))
@@ -224,15 +264,82 @@ private struct TopBar<Bar: View>: ViewModifier {
 		if #available(iOS 18.0, *) {
 			content
 				.safeAreaInset(edge: .top, spacing: 0) { Following(position: _position, bar: bar) }
-				.onScrollGeometryChange(for: CGFloat.self) { page in
+				.onScrollGeometryChange(for: Page.self) { page in
 					// Further down nothing changes anymore.
-					min(12, page.contentOffset.y + page.contentInsets.top)
-				} action: { _, overlap in
-					_position.overlap = overlap
+					Page(
+						overlap: min(12, page.contentOffset.y + page.contentInsets.top),
+						inset: page.contentInsets.top,
+						width: page.containerSize.width
+					)
+				} action: { _, page in
+					_position.follow(page)
 				}
 		} else {
 			content.safeAreaInset(edge: .top, spacing: 0) {
 				bar.frame(maxWidth: .infinity).background(.bar)
+			}
+		}
+	}
+}
+
+extension UIView {
+	/// The list or scroll view somewhere inside of this view.
+	var topmostList: UIScrollView? {
+		for child in subviews.reversed() where !child.isHidden {
+			if let list = child as? UIScrollView ?? child.topmostList { return list }
+		}
+		return nil
+	}
+}
+
+/// Lets the progressive blur of the title bar reach down behind the view it is in, as `safeAreaBar` does.
+@available(iOS 26.0, *)
+private struct EdgeBlur: UIViewRepresentable {
+	func makeUIView(context: Context) -> Container { Container() }
+	func updateUIView(_ view: Container, context: Context) { view.setNeedsLayout() }
+
+	final class Container: UIView {
+		private let _edge = UIScrollEdgeElementContainerInteraction()
+
+		init() {
+			super.init(frame: .zero)
+			isUserInteractionEnabled = false
+			_edge.edge = .top
+			addInteraction(_edge)
+		}
+
+		required init?(coder: NSCoder) { nil }
+
+		override func layoutSubviews() {
+			super.layoutSubviews()
+			// The list may be replaced in the same update.
+			DispatchQueue.main.async { [weak self] in self?._find() }
+		}
+
+		/// The list of the page, which is next to the bar somewhere further up.
+		private func _find() {
+			var parent = superview
+			while let view = parent {
+				if let list = view.topmostList {
+					if _edge.scrollView !== list {
+						_edge.scrollView = list
+						_showLargeTitle(of: list)
+					}
+					return
+				}
+				parent = view.superview
+			}
+		}
+
+		/// With a search field that always stays, a new list starts with the small title, although it is at its top.
+		private func _showLargeTitle(of list: UIScrollView) {
+			guard list.contentOffset.y <= -list.adjustedContentInset.top else { return }
+			var responder: UIResponder? = self
+			while let current = responder {
+				if let bar = (current as? UINavigationController)?.navigationBar ?? (current as? UIViewController)?.navigationController?.navigationBar {
+					return bar.sizeToFit()
+				}
+				responder = current.next
 			}
 		}
 	}
@@ -256,6 +363,37 @@ private struct GlassButton: ViewModifier {
 			content.buttonStyle(.glass).buttonBorderShape(.capsule)
 		} else {
 			content.buttonStyle(.bordered).buttonBorderShape(.capsule)
+		}
+	}
+}
+
+private struct BarFloatingKey: EnvironmentKey {
+	static let defaultValue = false
+}
+
+private extension EnvironmentValues {
+	/// The page is scrolled, and what is in its `topBar` floats above it.
+	var isBarFloating: Bool {
+		get { self[BarFloatingKey.self] }
+		set { self[BarFloatingKey.self] = newValue }
+	}
+}
+
+private struct BarCapsule: ViewModifier {
+	@Environment(\.isBarFloating) private var isFloating
+
+	func body(content: Content) -> some View {
+		if #available(iOS 26.0, *) {
+			content
+				.background {
+					Capsule()
+						.fill(Color(uiColor: .tertiarySystemFill))
+						.opacity(isFloating ? 0 : 1)
+				}
+				.glassEffect(isFloating ? .regular.interactive() : .identity, in: .capsule)
+				.animation(.smooth(duration: 0.3), value: isFloating)
+		} else {
+			content.background(Color(uiColor: .tertiarySystemFill), in: Capsule())
 		}
 	}
 }

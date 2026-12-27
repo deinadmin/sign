@@ -32,6 +32,24 @@ enum DocumentIcon {
     }
 }
 
+extension CGImage {
+    /// Cuts off everything around the opaque part, including its shadow.
+    func withoutMargin() -> CGImage? {
+        var alpha = [UInt8](repeating: 0, count: width * height)
+        let drawn = alpha.withUnsafeMutableBytes { buffer in
+            guard let context = CGContext(data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width,
+                                          space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.alphaOnly.rawValue) else { return false }
+            context.draw(self, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+        guard drawn else { return nil }
+        let opaque = alpha.indices.filter { alpha[$0] > 242 }
+        let columns = opaque.map { $0 % width }
+        guard let top = opaque.first, let bottom = opaque.last, let left = columns.min(), let right = columns.max() else { return nil }
+        return cropping(to: CGRect(x: left, y: top / width, width: right - left + 1, height: bottom / width - top / width + 1))
+    }
+}
+
 /// The parts of IconServices used above.
 @objc private protocol IconServices {
     @objc(initWithCGImage:scale:) func initWith(image: CGImage, scale: CGFloat) -> Unmanaged<AnyObject>?

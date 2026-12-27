@@ -12,7 +12,6 @@ import NimbleViews
 
 // MARK: - View
 struct SourcesView: View {
-	@StateObject var viewModel = SourcesViewModel.shared
 	@State private var _isAddingPresenting = false
 	@State private var _searchText = ""
 	
@@ -43,7 +42,7 @@ struct SourcesView: View {
 				List {
 					ForEach(_filteredSources) { source in
 						NavigationLink {
-							SourceAppsView(object: [source], viewModel: viewModel)
+							SourceAppsView(object: [source], viewModel: .shared)
 						} label: {
 							SourcesCellView(source: source)
 						}
@@ -54,7 +53,7 @@ struct SourcesView: View {
 				.column()
 				.searchable(text: $_searchText, placement: .platform())
 				.refreshable {
-					await viewModel.fetchSources(Array(_sources), refresh: true)
+					await SourcesViewModel.shared.store.refresh(_sources.compactMap(\.sourceURL))
 				}
 			}
 		}

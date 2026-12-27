@@ -41,6 +41,8 @@ struct SignApp: App {
             CommandGroup(replacing: .newItem) {
                 Button("Open IPA…", systemImage: "arrow.down.app") { store.chooseIPA() }
                     .keyboardShortcut("o")
+                Button("Download from Link…", systemImage: "link") { store.isEnteringLink = true }
+                    .disabled(store.setup != nil)
                 Divider()
                 Button("Add Certificate…", systemImage: "checkmark.seal") { store.chooseCertificate() }
                 Button("Add Tweak…", systemImage: "puzzlepiece.extension") { store.chooseTweak() }

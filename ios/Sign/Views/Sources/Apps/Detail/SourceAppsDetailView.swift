@@ -8,6 +8,7 @@
 import SwiftUI
 import AltSourceKit
 import NimbleViews
+import Nuke
 import NukeUI
 
 // MARK: - SourceAppsDetailView
@@ -18,12 +19,18 @@ struct SourceAppsDetailView: View {
 	var source: ASRepository
 	var app: ASRepository.App
 	
-	/// The icon, once it is loaded, colors the page.
+	/// The icon colors the page. It is there from the start, unless the list has not loaded it yet.
 	@State private var _icon: UIImage?
 	/// The icon and the name are above the visible part, so the title bar shows them.
 	@State private var _isHeroHidden = false
 	@State private var _width: CGFloat = 0
 	@State private var _buttonWidth: CGFloat = 0
+	
+	init(source: ASRepository, app: ASRepository.App, icon: UIImage? = nil) {
+		self.source = source
+		self.app = app
+		self.__icon = State(initialValue: icon)
+	}
 	
     var body: some View {
 		ScrollView {
@@ -151,9 +158,10 @@ extension SourceAppsDetailView {
 	
 	private var _hero: some View {
 		VStack(spacing: 4) {
-			LazyImage(url: app.iconURL) { state in
-				if let image = state.image {
-					image.appIconStyle(size: 104)
+			// LazyImage is empty at first, even if the image is cached.
+			LazyImage(url: _icon == nil ? app.iconURL : nil) { _ in
+				if let _icon {
+					Image(uiImage: _icon).appIconStyle(size: 104)
 				} else {
 					Image("App_Unknown").appIconStyle(size: 104)
 				}
@@ -231,7 +239,7 @@ extension SourceAppsDetailView {
 				ForEach(screenshotURLs.indices, id: \.self) { index in
 					let url = screenshotURLs[index]
 					LazyImage(url: url) { state in
-						if let image = state.image {
+						if let image = state.image ?? ImagePipeline.shared.cache[url].map({ Image(uiImage: $0.image) }) {
 							image
 								.resizable()
 								.aspectRatio(contentMode: .fit)
@@ -248,6 +256,11 @@ extension SourceAppsDetailView {
 									_selectedScreenshotIndex = index
 									_isScreenshotPreviewPresented = true
 								}
+						} else if state.error == nil {
+							// Keeps the space, so that the page below does not jump.
+							RoundedRectangle(cornerRadius: 16, style: .continuous)
+								.fill(.primary.opacity(0.06))
+								.frame(width: 185, height: 400)
 						}
 					}
 				}

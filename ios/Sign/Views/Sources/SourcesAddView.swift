@@ -8,15 +8,10 @@
 import SwiftUI
 import NimbleViews
 import AltSourceKit
-import NimbleJSON
 
 // MARK: - View
 struct SourcesAddView: View {
 	@Environment(\.dismiss) var dismiss
-	
-	typealias RepositoryDataHandler = Result<ASRepository, Error>
-	
-	private let _dataService = NBFetchService()
 	
 	@State private var _isImporting = false
 	@State private var _sourceURL = ""
@@ -96,54 +91,24 @@ struct SourcesAddView: View {
 
 		guard !repoUrls.isEmpty else { return _importFailed() }
 		
-		actor RepositoryCollector {
-			private var repositories: [URL: ASRepository] = [:]
-			
-			func add(url: URL, repository: ASRepository) {
-				repositories[url] = repository
-			}
-			
-			func getAllRepositories() -> [URL: ASRepository] {
-				return repositories
-			}
-		}
-		
-		let dataService = _dataService
-		let collector = RepositoryCollector()
-		
-		Task {
-			await withTaskGroup(of: Void.self) { group in
+		Task { @MainActor in
+			let store = SourcesViewModel.shared.store
+			let repositories = await withTaskGroup(of: (URL, ASRepository?).self) { group in
 				for url in repoUrls {
 					group.addTask {
-						await withCheckedContinuation { continuation in
-							Task { @MainActor in
-								dataService.fetch<ASRepository>(from: url) { (result: RepositoryDataHandler) in
-									switch result {
-									case .success(let data):
-										Task {
-											await collector.add(url: url, repository: data)
-										}
-									case .failure(let error):
-										print("Failed to fetch \(url): \(error)")
-									}
-									continuation.resume()
-								}
-							}
+						do { return (url, try await store.add(url)) } catch {
+							print("Failed to fetch \(url): \(error)")
+							return (url, nil)
 						}
 					}
 				}
-				
-				await group.waitForAll()
+				var found: [URL: ASRepository] = [:]
+				for await (url, repository) in group { found[url] = repository }
+				return found
 			}
-			
-			let repositories = await collector.getAllRepositories()
-			
-			await MainActor.run {
-				Storage.shared.addSources(repos: repositories) { _ in
-					competion()
-				}
+			Storage.shared.addSources(repos: repositories) { _ in
+				competion()
 			}
 		}
 	}
 }
-

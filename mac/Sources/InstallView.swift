@@ -112,6 +112,10 @@ private struct DeviceList: View {
 
     var body: some View {
         Card(title: "Your devices") {
+            if let mac = store.mac {
+                DeviceRow(app: app, device: mac)
+                Divider().padding(.leading, 62)
+            }
             if store.devices.isEmpty {
                 VStack(spacing: 8) {
                     Image(systemName: "ipad.and.iphone").font(.system(size: 30, weight: .light)).foregroundStyle(.secondary)
@@ -119,7 +123,7 @@ private struct DeviceList: View {
                          : store.devicesLoaded ? "Connect a device by USB or Wi‑Fi" : "Looking for devices")
                         .foregroundStyle(.secondary)
                 }
-                .padding(.vertical, 48)
+                .padding(.vertical, store.mac == nil ? 48 : 32)
             }
             ForEach(store.devices) { device in
                 DeviceRow(app: app, device: device)
@@ -165,14 +169,14 @@ private struct DeviceRow: View {
                 .transition(.scale(scale: 0.6).combined(with: .opacity))
         } else if !app.allows(device) {
             Text("Not in profile").font(.callout).foregroundStyle(.tertiary)
-                .help("The certificate does not include this device.")
+                .help(device.isMac ? "The certificate does not include this Mac." : "The certificate does not include this device.")
         } else if !device.online {
             Text("Offline").font(.callout).foregroundStyle(.tertiary)
         } else {
             Button(job == nil ? "Install" : "Try Again") { store.install(on: device) }
                 .prominent()
                 .pill()
-                .accessibilityLabel("Install on \(device.name)")
+                .accessibilityLabel("Install on \(device.isMac ? "this Mac" : device.name)")
         }
     }
 }

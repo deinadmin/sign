@@ -377,6 +377,40 @@ class Core(unittest.TestCase):
                          "device is not in the profile")
         self.assertEqual(devices.explain("ERROR: Something new\n   NSLocalizedDescription = Odd reason"), "Odd reason")
 
+    def test_install_on_mac(self):
+        apps, given = os.path.join(self.tmp, "Applications"), []
+
+        class Installer:
+            works = True
+
+            def __init__(self, cmd, **_):
+                given.append(cmd[-1])
+                if self.works:
+                    folder = os.path.join(apps, "Test.app", "Wrapper", "Test.app")
+                    shutil.rmtree(folder, ignore_errors=True)
+                    os.makedirs(folder)
+                    with open(os.path.join(folder, "Info.plist"), "wb") as f:
+                        plistlib.dump({"CFBundleIdentifier": "com.example.test"}, f)
+
+            def wait(self, timeout=None):
+                return 0
+
+        def install():
+            job = devices.MacInstall(self.ipa, "com.example.test", tempfile.mkdtemp(dir=self.tmp))
+            for _ in range(100):
+                if job.state != "running" and not os.path.exists(job._tmp):
+                    break
+                time.sleep(0.05)
+            return job.state
+        with mock.patch.object(devices.MacInstall, "APPS", apps), mock.patch.object(devices.subprocess, "Popen", Installer), \
+                mock.patch.object(devices.subprocess, "run", return_value=mock.Mock(returncode=1)):
+            self.assertEqual(install(), "done")
+            self.assertEqual(install(), "done")  # again, over the old one
+            Installer.works = False
+            self.assertEqual(install(), "failed")  # the old one is no success
+        self.assertTrue(os.path.exists(self.ipa))
+        self.assertNotIn(self.ipa, given)  # the installer may move its file to the Trash
+
     def test_paths_and_text(self):
         odd = os.path.join(self.tmp, "My App (1).ipa")
         open(odd, "w").close()

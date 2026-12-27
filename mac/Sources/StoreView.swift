@@ -9,9 +9,19 @@ struct StoreView: View {
     @State private var only: Source.ID?
     @State private var search = ""
     @State private var editing = false
+    @State private var list = OfferList()
+    /// What is on the screen, and what was asked for.
+    @State private var found: (query: Query, offers: [Offer])?
     @Environment(\.scenePhase) private var scenePhase
 
-    enum Sort: String, CaseIterable {
+    nonisolated struct Query: Hashable {
+        var text: String
+        var only: Source.ID?
+        var sort: Sort
+        var revision: Int
+    }
+
+    nonisolated enum Sort: String, CaseIterable {
         case source, name, date
         var title: String {
             switch self {
@@ -29,19 +39,26 @@ struct StoreView: View {
                 if open == nil { Color.clear.searchable(text: $search, prompt: "Search the Store").toolbar { toolbar } }
             }
         .sheet(isPresented: $editing) { SourcesView(catalog: catalog) }
-        .task(id: catalog.sources.map(\.id)) { await catalog.load() }
-        .onAppear { catalog.findDownloads() }
-        .onChange(of: scenePhase) { if scenePhase == .active { catalog.findDownloads() } }
+        .task(id: query) { await find() }
+        .onAppear {
+            catalog.load()
+            catalog.findDownloads()
+        }
+        .onChange(of: scenePhase) {
+            guard scenePhase == .active else { return }
+            catalog.load()
+            catalog.findDownloads()
+        }
         .onChange(of: catalog.sources) {
             if !catalog.sources.contains(where: { $0.id == only }) { only = nil }
         }
     }
 
     @ViewBuilder private var content: some View {
-        let offers = shown
-        if !offers.isEmpty {
+        if let offers = found?.offers, !offers.isEmpty {
             ScrollView {
-                if search.isEmpty, let news = catalog.repositories[only ?? URL(filePath: "/")]?.news, !news.isEmpty { News(items: news) }
+                let news = search.isEmpty ? catalog.news(of: only) : []
+                if !news.isEmpty { News(items: news) }
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 290, maximum: 460), spacing: 14)], spacing: 14) {
                     ForEach(offers) { offer in
                         Button { open = offer } label: { OfferRow(catalog: catalog, offer: offer) }.buttonStyle(.plain)
@@ -51,12 +68,15 @@ struct StoreView: View {
                 .padding(.bottom, 24)
                 .padding(.top, 8)
             }
+            .modifier(PullToRefresh { await catalog.refresh() })
+        } else if !catalog.sources.isEmpty, !catalog.isReady || (found?.query.revision != catalog.revision && !catalog.offers.isEmpty) {
+            Color.clear  // for a moment, too short for a spinner
         } else if !search.isEmpty, !catalog.offers.isEmpty {
             ContentUnavailableView.search(text: search)
         } else if catalog.sources.isEmpty {
             EmptyState(title: "No Sources", symbol: "bag", text: "Add an AltStore source to browse and download its apps.",
                        button: ("Add Source…", { editing = true }))
-        } else if catalog.problems.isEmpty || catalog.isLoading {
+        } else if catalog.isWaiting {
             ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             EmptyState(title: "Could Not Load the Apps", symbol: "wifi.exclamationmark",
@@ -65,20 +85,22 @@ struct StoreView: View {
         }
     }
 
-    private var shown: [Offer] {
-        let text = search.trimmed
-        let found = catalog.offers.filter { offer in
-            (only == nil || offer.source.id == only) && (text.isEmpty || [offer.app.currentName, offer.app.developer ?? "", offer.app.id ?? ""]
-                .contains { $0.localizedStandardContains(text) })
-        }
-        return switch sort {
-        case .source: found
-        case .name: found.sorted { $0.app.currentName.localizedStandardCompare($1.app.currentName) == .orderedAscending }
-        case .date: found.sorted { ($0.app.currentDate?.date ?? .distantPast) > ($1.app.currentDate?.date ?? .distantPast) }
-        }
+    private var query: Query { Query(text: search.trimmed, only: only, sort: sort, revision: catalog.revision) }
+
+    private func find() async {
+        let query = query
+        guard let offers = await list.find(query, in: catalog.offers), !Task.isCancelled else { return }
+        // Only news from the sources move the rows. Another search or order is another list.
+        var before = found?.query
+        before?.revision = query.revision
+        let isUpdate = before == query && abs(offers.count - (found?.offers.count ?? 0)) <= 100
+        withAnimation(isUpdate ? .smooth : nil) { found = (query, offers) }
     }
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
+        ToolbarItem(placement: .navigation) {
+            Button("Sources") { editing = true }.help("Add or remove sources")
+        }
         ToolbarSpacer(.flexible)
         ToolbarItemGroup(placement: .primaryAction) {
             Menu {
@@ -90,16 +112,59 @@ struct StoreView: View {
                 Picker("Sort By", selection: $sort) { ForEach(Sort.allCases, id: \.self) { Text($0.title) } }
                     .pickerStyle(.inline)
                 Divider()
-                Button("Refresh", systemImage: "arrow.clockwise", action: reload).disabled(catalog.isLoading)
+                Button("Refresh", systemImage: "arrow.clockwise", action: reload).keyboardShortcut("r", modifiers: [.command, .shift]).disabled(catalog.isLoading)
             } label: {
                 Label("Filter", systemImage: only == nil ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill")
             }
             .help("Filter and sort")
-            Button("Sources", systemImage: "globe") { editing = true }.help("Add or remove sources")
         }
     }
 
-    private func reload() { Task { await catalog.load(refresh: true) } }
+    private func reload() { Task { await catalog.refresh() } }
+}
+
+/// Pulling the list down loads it again. `refreshable` does not know the gesture on the Mac.
+private struct PullToRefresh: ViewModifier {
+    let action: () async -> Void
+    @State private var pull: CGFloat = 0
+    @State private var isPulling = false
+    @State private var isRefreshing = false
+    /// The list only gives way by about a fourteenth of what the fingers move.
+    private static let distance: CGFloat = 24
+
+    private var isFar: Bool { isPulling && pull >= Self.distance }
+
+    func body(content: Content) -> some View {
+        content
+            .onScrollGeometryChange(for: CGFloat.self) { max(0, -$0.contentOffset.y - $0.contentInsets.top) } action: { pull = $1 }
+            .onScrollPhaseChange { isPulling = $1 == .interacting }
+            // Not when the fingers are lifted: the phase only ends after the list has moved back.
+            .onChange(of: isFar) { if isFar { refresh() } }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if isRefreshing { ProgressView().controlSize(.small).frame(maxWidth: .infinity).frame(height: 40).transition(.opacity) }
+            }
+            .overlay(alignment: .top) {
+                if !isRefreshing, isPulling, pull > 0 {
+                    Image(systemName: "arrow.down")
+                        .font(.callout.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .opacity(min(1, pull / Self.distance))
+                        .frame(height: min(pull, Self.distance))
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
+            .sensoryFeedback(.alignment, trigger: isFar) { _, isFar in isFar }
+    }
+
+    private func refresh() {
+        guard !isRefreshing else { return }
+        withAnimation(.smooth) { isRefreshing = true }
+        Task {
+            await action()
+            withAnimation(.smooth) { isRefreshing = false }
+        }
+    }
 }
 
 /// The icon of an app or source from the web.
@@ -133,10 +198,7 @@ private struct OfferRow: View {
             Spacer(minLength: 4)
             GetButton(catalog: catalog, app: offer.app)
         }
-        .padding(14)
-        .frame(maxWidth: .infinity, minHeight: 84)
-        .surface()
-        .contentShape(.rect(cornerRadius: 20))
+        .card()
     }
 }
 
@@ -160,7 +222,7 @@ private struct OfferPage: View {
         ScrollView {
             VStack(spacing: 22) {
                 VStack(spacing: 4) {
-                    RemoteIcon(url: app.iconURL, size: 104) { catalog.glow = (offer.id.uuidString, $0) }.padding(.bottom, 10)
+                    RemoteIcon(url: app.iconURL, size: 104) { catalog.glow = (offer.id, $0) }.padding(.bottom, 10)
                     Text(app.currentName).font(.title.weight(.semibold))
                         .onGeometryChange(for: Bool.self) { $0.frame(in: .named(Self.space)).maxY < 0 } action: { isHeroHidden = $0 }
                     if let text = app.subtitle ?? app.developer { Text(text).foregroundStyle(.secondary) }
@@ -204,7 +266,7 @@ private struct OfferPage: View {
             }
         }
         .onDisappear {
-            if catalog.glow?.id == offer.id.uuidString { withAnimation(.smooth) { catalog.glow = nil } }
+            if catalog.glow?.id == offer.id { withAnimation(.smooth) { catalog.glow = nil } }
         }
     }
 

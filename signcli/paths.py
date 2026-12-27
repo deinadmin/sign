@@ -31,6 +31,7 @@ LIBRARY = library()
 CERTS = os.path.join(LIBRARY, "certs")
 TWEAKS = os.path.join(LIBRARY, "tweaks")
 SIGNED = os.path.join(LIBRARY, "signed")
+DOWNLOADS = os.path.join(LIBRARY, "downloads")  # apps the Mac app imported or loaded from its store
 STATE = os.path.join(LIBRARY, "state.json")
 FRAMEWORKS = os.path.join(BASE, "signcli", "vendor", "frameworks")
 

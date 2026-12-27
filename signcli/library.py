@@ -4,11 +4,15 @@ import os
 import shutil
 
 from . import certs
-from .paths import CERTS, LIBRARY, SIGNED, TWEAKS
+from .paths import CERTS, DOWNLOADS, LIBRARY, SIGNED, TWEAKS
 
 
 def _apps(root):
     return sorted(glob.glob(os.path.join(glob.escape(root), "signed", "*.ipa")))
+
+
+def _imported(root):
+    return sorted(p for p in glob.glob(os.path.join(glob.escape(root), "downloads", "*")) if p.lower().endswith((".ipa", ".tipa")))
 
 
 def _tweaks(root):
@@ -19,7 +23,7 @@ def _tweaks(root):
 
 def inspect(root):
     keys = [p for p in certs._files(root) if p.lower().endswith((".p12", ".pfx"))]
-    return {"certificates": len(keys), "tweaks": len(_tweaks(root)), "apps": len(_apps(root))}
+    return {"certificates": len(keys), "tweaks": len(_tweaks(root)), "apps": len(_apps(root)) + len(_imported(root))}
 
 
 def adopt(root):
@@ -37,6 +41,9 @@ def adopt(root):
         _copy(path, TWEAKS)
     for path in _apps(root):
         _copy(path, SIGNED)
+    store = os.path.join(root, "downloads", ".store.json")  # which of them came from the store
+    for path in _imported(root) + ([store] if os.path.isfile(store) else []):
+        _copy(path, DOWNLOADS)
     for name in ("state.json", "sources.json"):  # sources.json belongs to the store of the Mac app
         source, target = os.path.join(root, name), os.path.join(LIBRARY, name)
         if os.path.isfile(source) and not os.path.exists(target):

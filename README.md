@@ -37,7 +37,13 @@ Der Speicherort ist `~/Library/Application Support/Sign` oder ein eigener Ordner
 
 Der Finder zeigt IPA-Dateien als normales Dokument mit dem Icon der enthaltenen App. Das macht die Quick-Look-Erweiterung in `mac/Thumbnail/`, sie wird mit der App installiert. Die iPhone-App benutzt denselben Code für die Dateien-App. Liegt eine Datei nur in iCloud, bleibt das Sign-Icon auf dem Dokument.
 
-IPAs, Zertifikate und Tweaks lassen sich überall ins Fenster ziehen. Kürzel: ⌘O öffnen, ⌘↩ signieren, ⌘1–5 Bereiche, ⌘R neu laden.
+Die Startseite ist die **Bibliothek**, wie in der iPhone-App: **Imported** zeigt die Apps, die noch signiert werden, **Signed** die fertigen. Ein Klick auf eine importierte App öffnet die Signier-Optionen, ein Klick auf eine signierte ihre Infos. Mit **Select** lassen sich mehrere Apps auf einmal löschen oder mit den Optionen aus den Einstellungen signieren.
+
+Geöffnete IPAs werden in die Bibliothek kopiert (`downloads/`), das Original bleibt, wo es ist. Eine einzelne IPA öffnet sich danach direkt zum Signieren, mehrere landen nur in der Liste. **Download from Link…** lädt eine IPA von einer HTTPS-Adresse.
+
+Nach dem Signieren steht **This Mac** als erstes in der Geräteliste (nur Apple Silicon). Installieren geht, wenn die UDID des Macs im Profil ist. Das übernimmt das Installationsprogramm von macOS, Xcode ist dafür nicht nötig.
+
+IPAs, Zertifikate und Tweaks lassen sich überall ins Fenster ziehen. Kürzel: ⌘O öffnen, ⌘↩ signieren, ⌘1–4 Bereiche, ⌘R neu laden.
 
 ### Signier-Optionen
 
@@ -45,7 +51,7 @@ Die Mac-App hat dieselben erweiterten Optionen wie die iPhone-App:
 
 | Ort | Inhalt |
 |---|---|
-| **All Options…** beim Signieren | Hell/Dunkel, Liquid Glass, App-Funktionen, URL-Schemas und Profil entfernen, Ladepfad und Ordner für Tweaks, Tweaks auch in Erweiterungen, ElleKit statt Substrate, Signaturart, Entitlements, Original-IPA in den Papierkorb |
+| **All Options…** beim Signieren | Hell/Dunkel, Liquid Glass, App-Funktionen, URL-Schemas und Profil entfernen, Ladepfad und Ordner für Tweaks, Tweaks auch in Erweiterungen, ElleKit statt Substrate, Signaturart, Entitlements, importierte App danach in den Papierkorb |
 | **Contents…** beim Signieren | Dylibs, Frameworks und Erweiterungen einzeln entfernen |
 | Klick auf das Icon | eigenes Bild, oder eines der anderen Icons aus der App |
 | **Sign → Settings…** (⌘,) | Standardwerte für alle Apps, Präfix und Suffix, Ersatz für Namen und Bundle-IDs, PPQ-Schutz |
@@ -54,7 +60,7 @@ IPAs ohne Zertifikat (ad hoc oder nur geändert) bekommen einen eigenen Dateinam
 
 Wird das Fenster geschlossen, bleibt Sign in der Menüleiste und verschwindet aus dem Dock. Das Menü öffnet das Fenster wieder oder beendet die App, ebenso beendet sie ⌘Q.
 
-Der **Store** zeigt Apps aus AltStore-Quellen, wie in der iPhone-App und mit denselben drei Quellen zu Beginn. Geladene Apps landen in `downloads/` und öffnen sich direkt zum Signieren. Ist die neueste Version schon geladen, steht dort **Sign** statt **Get** (gemerkt in `downloads/.store.json`).
+Der **Store** zeigt Apps aus AltStore-Quellen, wie in der iPhone-App und mit denselben drei Quellen zu Beginn. Geladene Apps landen in `downloads/` und öffnen sich direkt zum Signieren. Ist die neueste Version schon geladen, steht dort **Sign** statt **Get** (gemerkt in `downloads/.store.json`). Die Apps aller Quellen bleiben gespeichert und sind sofort da. Beide Apps fragen die Quellen alle 30 Minuten im Hintergrund ab, oder wenn man die Liste nach unten zieht, und ändern nur, was sich unterscheidet.
 
 **Pair iPhone…** koppelt ein iPhone per QR-Code. Danach haben beide dieselben Zertifikate und Store-Quellen, auch in verschiedenen Netzen. Die Daten liegen verschlüsselt im eigenen Cloudflare-Konto, die Anmeldung ist nur einmal nötig. Wie das funktioniert und was noch nicht geprüft ist, steht in [`docs/pairing.md`](docs/pairing.md).
 
@@ -78,7 +84,7 @@ make run IPA=ios/build/Sign.ipa
 | `certs/` und alle anderen Unterordner | `.p12` + `.mobileprovision`, beliebig verschachtelt. Paare werden über den Zertifikat-Fingerabdruck erkannt. |
 | `tweaks/` | `.dylib`, `.deb`, `.framework`, `.bundle` |
 | `signed/` | fertige IPAs. Gleicher Name und gleiche Version überschreibt die alte Datei. |
-| `downloads/` | im Store der Mac-App geladene IPAs |
+| `downloads/` | in der Mac-App importierte oder im Store geladene IPAs |
 | `sources.json` | Quellen des Stores |
 
 Das `.p12`-Passwort wird aus einer `.txt` im selben Ordner gelesen (`password: …`) oder einmal abgefragt und dann im macOS-Schlüsselbund gespeichert.

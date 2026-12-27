@@ -10,16 +10,18 @@ import AltSourceKit
 
 // MARK: - Representable
 struct SourceAppsTableRepresentableView: UIViewRepresentable {
-    var sources: [ASRepository]
+    var sources: [StoreSource]
     @Binding var searchText: String
     @Binding var sortOption: SourceAppsView.SortOption
     @Binding var sortAscending: Bool
+    /// Two on the iPad, where the apps are cards.
+    var columns = 1
     var onSelect: (SourceAppsView.SourceAppRoute) -> Void
+    /// The user pulled the list down.
+    var onRefresh: () async -> Void
     
     func makeUIView(context: Context) -> UITableView {
         let tableView = UITableView(frame: .zero, style: .plain)
-        tableView.delegate = context.coordinator
-        tableView.dataSource = context.coordinator
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "AppCell")
         tableView.register(UITableViewHeaderFooterView.self, forHeaderFooterViewReuseIdentifier: "SectionHeader")
         
@@ -29,233 +31,246 @@ struct SourceAppsTableRepresentableView: UIViewRepresentable {
             tableView.allowsSelection = false
         }
         
-        if
-            let firstSource = sources.first,
-            sources.count == 1,
-            let news = firstSource.news,
-            !news.isEmpty
-        {
-            let header = UIHostingController(rootView: SourceNewsView(news: news))
-            header.view.translatesAutoresizingMaskIntoConstraints = true
-            header.view.backgroundColor = .clear
-            let fixedHeight: CGFloat = 161
-            let width = tableView.bounds.width
-            header.view.frame = CGRect(origin: .zero, size: CGSize(width: width, height: fixedHeight))
-
-            DispatchQueue.main.async {
-                tableView.tableHeaderView = header.view
-            }
-        }
-        
-        tableView.alpha = 0
-        
-        UIView.transition(with: tableView,  duration: 0.5, options: [.transitionCrossDissolve], animations: {
-            tableView.alpha = 1
-        }, completion: nil)
-        
+        context.coordinator.connect(tableView)
         return tableView
     }
     
     func updateUIView(_ tableView: UITableView, context: Context) {
-        context.coordinator.uiTableView = tableView
         tableView.sectionHeaderTopPadding = sortOption == .default ? 0 : UITableView.automaticDimension
         
-        let sourcesChanged = context.coordinator.sources != sources
-        let searchChanged = context.coordinator.searchText != searchText
-        let sortOptionChanged = context.coordinator.sortOption != sortOption
-        let sortDirectionChanged = context.coordinator.sortAscending != sortAscending
+        let isGrid = columns > 1
+        tableView.separatorStyle = isGrid ? .none : .singleLine
+        tableView.backgroundColor = isGrid ? .systemGroupedBackground : .systemBackground
         
-        context.coordinator.sources = sources
-        context.coordinator.searchText = searchText
-        context.coordinator.sortOption = sortOption
-        context.coordinator.sortAscending = sortAscending
-        
-        if sourcesChanged || searchChanged || sortOptionChanged || sortDirectionChanged {
-            context.coordinator.invalidateCache()
-        }
-    }
-    
-    func makeCoordinator() -> Coordinator {
-        Coordinator(
+        let coordinator = context.coordinator
+        coordinator.onSelect = onSelect
+        coordinator.onRefresh = onRefresh
+        coordinator.show(news: sources.count == 1 ? sources[0].repository.news ?? [] : [])
+        coordinator.show(StoreList.Query(
             sources: sources,
             searchText: searchText,
             sortOption: sortOption,
             sortAscending: sortAscending,
-            onSelect: onSelect
-        )
+            columns: columns
+        ))
     }
+    
+    func makeCoordinator() -> Coordinator { Coordinator() }
 }
 
 // MARK: - Representable Extension: Coordinator
-extension SourceAppsTableRepresentableView { class Coordinator: NSObject, UITableViewDataSource, UITableViewDelegate {
-    var sources: [ASRepository]
-    var searchText: String
-    var sortOption: SourceAppsView.SortOption
-    var sortAscending: Bool
-    let onSelect: (SourceAppsView.SourceAppRoute) -> Void
+extension SourceAppsTableRepresentableView { @MainActor class Coordinator: NSObject, UITableViewDelegate {
+    var onSelect: (SourceAppsView.SourceAppRoute) -> Void = { _ in }
+    var onRefresh: () async -> Void = {}
     
-    private var _groupedAppsByNameFirstLetter: [String: [(source: ASRepository, app: ASRepository.App)]] = [:]
-    private var _groupedAppsByDate: [String: [(source: ASRepository, app: ASRepository.App)]] = [:]
-    private var _sortedSectionTitles: [String] = []
+    private weak var _tableView: UITableView?
+    private var _dataSource: DataSource?
+    private let _list = StoreList()
+    /// What was asked for last, and what is on the screen.
+    private var _query: StoreList.Query?
+    private var _content: StoreList.Content?
+    private var _update: Task<Void, Never>?
+    private var _news: [ASRepository.News] = []
+    private var _newsView: UIHostingController<SourceNewsView>?
     
-    private var _cachedSortedApps: [(source: ASRepository, app: ASRepository.App)] = []
-    weak var uiTableView: UITableView?
+    private var _columns: Int { _content?.query.columns ?? 1 }
+    private var _showsSource: Bool { _content?.query.showsSource ?? false }
     
-    private var _allAppsWithSource: [(source: ASRepository, app: ASRepository.App)] {
-        sources.flatMap { source in source.apps.map { (source: source, app: $0) } }
-    }
-    
-    private var _sortedApps: [(source: ASRepository, app: ASRepository.App)] {
-        if !_cachedSortedApps.isEmpty {
-            return _cachedSortedApps
-        }
-        _cachedSortedApps = _calculateSortedApps()
-        return _cachedSortedApps
-    }
-    
-    init(
-        sources: [ASRepository],
-        searchText: String,
-        sortOption: SourceAppsView.SortOption,
-        sortAscending: Bool,
-        onSelect: @escaping (SourceAppsView.SourceAppRoute) -> Void
-    ) {
-        self.sources = sources
-        self.searchText = searchText
-        self.sortOption = sortOption
-        self.sortAscending = sortAscending
-        self.onSelect = onSelect
-        super.init()
+    /// The titles of the sections, which are also their identifiers.
+    private final class DataSource: UITableViewDiffableDataSource<String, StoreList.Row> {
+        var showsIndex = false
         
-        if sortOption != .default {
-            invalidateCache()
-        }
-    }
-    
-    private func _calculateSortedApps() -> [(source: ASRepository, app: ASRepository.App)] {
-        let filtered = _allAppsWithSource.filter {
-            searchText.isEmpty ||
-            ($0.app.name?.localizedCaseInsensitiveContains(searchText) ?? false) ||
-            ($0.app.description?.localizedCaseInsensitiveContains(searchText) ?? false) ||
-            ($0.app.subtitle?.localizedCaseInsensitiveContains(searchText) ?? false) ||
-            ($0.app.localizedDescription?.localizedCaseInsensitiveContains(searchText) ?? false)
+        override func sectionIndexTitles(for tableView: UITableView) -> [String]? {
+            showsIndex ? snapshot().sectionIdentifiers : nil
         }
         
-        switch sortOption {
-        case .default:
-            _groupedAppsByDate = [:]
-            _groupedAppsByNameFirstLetter = [:]
-            _sortedSectionTitles = []
-            return sortAscending ? filtered : filtered.reversed()
-        case .date:
-            let sorted = filtered.sorted {
-                let d1 = $0.app.currentDate?.date ?? .distantPast
-                let d2 = $1.app.currentDate?.date ?? .distantPast
-                return sortAscending ? (d1 < d2) : (d1 > d2)
-            }
-            
-            let formatter = DateFormatter()
-            formatter.dateFormat = "MMMM d, yyyy"
-            
-            let grouped = Dictionary(grouping: sorted) {
-                $0.app.currentDate?.date.stripTime() ?? .distantPast
-            }
-            
-            let sortedDates = grouped.keys.sorted(by: { sortAscending ? $0 > $1 : $0 < $1 })
-            
-            _groupedAppsByDate = grouped.reduce(into: [:]) { result, pair in
-                let key = formatter.string(from: pair.key)
-                result[key] = pair.value
-            }
-            
-            _sortedSectionTitles = sortedDates.map { formatter.string(from: $0) }
-            return sorted
-        case .name:
-            let sorted = filtered.sorted {
-                let n1 = $0.app.name ?? ""
-                let n2 = $1.app.name ?? ""
-                let comparison = n1.localizedCaseInsensitiveCompare(n2) == .orderedAscending
-                return sortAscending ? comparison : !comparison
-            }
-            _groupedAppsByNameFirstLetter = Dictionary(grouping: sorted) {
-                let first = $0.app.name?.trimmingCharacters(in: .whitespacesAndNewlines).first?.uppercased() ?? "#"
-                return first.range(of: "[A-Z]", options: .regularExpression) != nil ? first : "#"
-            }
-            _sortedSectionTitles = _groupedAppsByNameFirstLetter.keys.sorted(by: {
-                if $0 == "#" { return false }
-                if $1 == "#" { return true }
-                return sortAscending ? $0 < $1 : $0 > $1
-            })
-            return sorted
+        override func tableView(_ tableView: UITableView, sectionForSectionIndexTitle title: String, at index: Int) -> Int {
+            self.index(for: title) ?? 0
         }
     }
     
-    func invalidateCache() {
-        _cachedSortedApps = _calculateSortedApps()
-        if let tableView = uiTableView {
-            UIView.transition(with: tableView, duration: 0.3, options: [.transitionCrossDissolve], animations: {
-                tableView.reloadData()
+    func connect(_ tableView: UITableView) {
+        _tableView = tableView
+        tableView.delegate = self
+        _dataSource = DataSource(tableView: tableView) { [weak self] tableView, indexPath, row in
+            let cell = tableView.dequeueReusableCell(withIdentifier: "AppCell", for: indexPath)
+            self?._fill(cell, with: row)
+            return cell
+        }
+        _dataSource?.defaultRowAnimation = .fade
+        
+        let control = UIRefreshControl()
+        control.addAction(UIAction { [weak self, weak control] _ in
+            Task {
+                await self?.onRefresh()
+                control?.endRefreshing()
+            }
+        }, for: .valueChanged)
+        tableView.refreshControl = control
+    }
+    
+    // MARK: Content
+    
+    /// Sorts and filters in the background, then changes only the rows that are different.
+    func show(_ query: StoreList.Query) {
+        guard query != _query else { return }
+        _query = query
+        _update?.cancel()
+        _update = Task {
+            // Only this method changes the content, and the last call wins, so it is still the same afterwards.
+            guard let content = await _list.content(for: query, after: _content), !Task.isCancelled else { return }
+            _apply(content)
+        }
+    }
+    
+    private func _apply(_ content: StoreList.Content) {
+        guard let dataSource = _dataSource, let tableView = _tableView else { return }
+        let old = _content
+        _content = content
+        // An update of the sources that has nothing new for this list.
+        if let old, old.query.isSameView(as: content.query), old.sections == content.sections, content.changed.isEmpty { return }
+        
+        dataSource.showsIndex = content.query.sortOption == .name
+        var snapshot = NSDiffableDataSourceSnapshot<String, StoreList.Row>()
+        snapshot.appendSections(content.sections.map(\.title))
+        for section in content.sections { snapshot.appendItems(section.rows, toSection: section.title) }
+        
+        if let old, old.query.isSameView(as: content.query) {
+            snapshot.reconfigureItems(content.changed)
+            dataSource.apply(snapshot, animatingDifferences: tableView.window != nil && content.isSmallChange)
+            if content.query.sortOption == .name { tableView.reloadSectionIndexTitles() }
+        } else {
+            // Another list. There is nothing to compare.
+            UIView.transition(with: tableView, duration: 0.25, options: [.transitionCrossDissolve, .allowUserInteraction], animations: {
+                dataSource.applySnapshotUsingReloadData(snapshot)
             })
         }
+    }
+    
+    func show(news: [ASRepository.News]) {
+        guard news != _news, let tableView = _tableView else { return }
+        _news = news
+        guard !news.isEmpty else {
+            (_newsView, tableView.tableHeaderView) = (nil, nil)
+            return
+        }
+        if let view = _newsView {
+            view.rootView = SourceNewsView(news: news)
+            return
+        }
+        let header = UIHostingController(rootView: SourceNewsView(news: news))
+        _newsView = header
+        header.view.translatesAutoresizingMaskIntoConstraints = true
+        header.view.backgroundColor = .clear
+        header.view.frame = CGRect(origin: .zero, size: CGSize(width: tableView.bounds.width, height: 161))
+        DispatchQueue.main.async { [weak self] in
+            if self?._newsView === header { tableView.tableHeaderView = header.view }
+        }
+    }
+    
+    private func _entry(at indexPath: IndexPath) -> StoreList.Entry? {
+        _dataSource?.itemIdentifier(for: indexPath)?.ids.first.flatMap { _content?.entries[$0] }
     }
     
     // MARK: TableView
     
-    func numberOfSections(in tableView: UITableView) -> Int {
-        switch sortOption {
-        case .default: 1
-        case .name, .date: _sortedSectionTitles.count
+    private func _fill(_ cell: UITableViewCell, with row: StoreList.Row) {
+        let entries = row.ids.compactMap { _content?.entries[$0] }
+        let columns = _columns
+        cell.backgroundColor = columns > 1 ? .clear : .systemBackground
+        
+        if columns > 1 {
+            cell.contentConfiguration = UIHostingConfiguration {
+                HStack(spacing: 12) {
+                    ForEach(0..<columns, id: \.self) { column in
+                        if column < entries.count {
+                            self._card(entries[column])
+                        } else {
+                            Color.clear.frame(maxWidth: .infinity)
+                        }
+                    }
+                }
+                // Cards next to each other are equally high.
+                .fixedSize(horizontal: false, vertical: true)
+            }
+            .margins(.vertical, 6)
+        } else if let entry = entries.first {
+            let showsSource = _showsSource
+            cell.contentConfiguration = UIHostingConfiguration {
+                SourceAppsCellView(source: entry.source, app: entry.app, showsSource: showsSource)
+            }
         }
     }
     
-    func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-        switch sortOption {
-        case .default: _sortedApps.count
-        case .name: _groupedAppsByNameFirstLetter[_sortedSectionTitles[section]]?.count ?? 0
-        case .date: _groupedAppsByDate[_sortedSectionTitles[section]]?.count ?? 0
+    /// The row has two apps, so taps and menus belong to the cards instead of the table.
+    private func _card(_ entry: StoreList.Entry) -> some View {
+        SourceAppsCellView(source: entry.source, app: entry.app, showsSource: _showsSource)
+            .frame(maxHeight: .infinity, alignment: .top)
+            .surface()
+            .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .onTapGesture {
+                if #available(iOS 17, *) {
+                    self.onSelect(SourceAppsView.SourceAppRoute(source: entry.source, app: entry.app))
+                }
+            }
+            .accessibilityAction {
+                if #available(iOS 17, *) {
+                    self.onSelect(SourceAppsView.SourceAppRoute(source: entry.source, app: entry.app))
+                }
+            }
+            .actionMenu {
+                Menu(.localized("Previous Versions"), systemImage: "square.and.arrow.down.on.square") {
+                    self._versions(of: entry.app, symbol: "arrow.down") { version in
+                        DownloadManager.shared.startDownload(entry.app, version: version)
+                    }
+                }
+                Menu(.localized("Copy Download URLs"), systemImage: "list.bullet") {
+                    self._versions(of: entry.app, symbol: "doc.on.clipboard") { version in
+                        UIPasteboard.general.string = entry.app.downloadURL(of: version)?.absoluteString
+                    }
+                }
+            }
+    }
+    
+    @ViewBuilder
+    private func _versions(
+        of app: ASRepository.App,
+        symbol: String,
+        action: @escaping (ASRepository.App.Version?) -> Void
+    ) -> some View {
+        if let versions = app.versions, !versions.isEmpty {
+            ForEach(versions.indices, id: \.self) { index in
+                Button(versions[index].version, systemImage: symbol) { action(versions[index]) }
+            }
+        } else {
+            Button(app.currentVersion ?? "", systemImage: symbol) { action(nil) }
         }
     }
     
-    func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
-        let cell = tableView.dequeueReusableCell(withIdentifier: "AppCell", for: indexPath)
-        let entry: (source: ASRepository, app: ASRepository.App)
-        switch sortOption {
-        case .default: entry = _sortedApps[indexPath.row]
-        case .name: entry = _groupedAppsByNameFirstLetter[_sortedSectionTitles[indexPath.section]]?[indexPath.row] ?? _sortedApps[indexPath.row]
-        case .date: entry = _groupedAppsByDate[_sortedSectionTitles[indexPath.section]]?[indexPath.row] ?? _sortedApps[indexPath.row]
-        }
-
-        cell.contentConfiguration = UIHostingConfiguration {
-            SourceAppsCellView(source: entry.source, app: entry.app, showsSource: sources.count > 1)
-        }
-        return cell
+    func tableView(_ tableView: UITableView, shouldHighlightRowAt indexPath: IndexPath) -> Bool {
+        _columns == 1
     }
     
     func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         if #available(iOS 17, *) {
             tableView.deselectRow(at: indexPath, animated: true)
             
-            let entry: (source: ASRepository, app: ASRepository.App)
-            switch sortOption {
-            case .default: entry = _sortedApps[indexPath.row]
-            case .name: entry = _groupedAppsByNameFirstLetter[_sortedSectionTitles[indexPath.section]]?[indexPath.row] ?? _sortedApps[indexPath.row]
-            case .date: entry = _groupedAppsByDate[_sortedSectionTitles[indexPath.section]]?[indexPath.row] ?? _sortedApps[indexPath.row]
-            }
-            
+            guard let entry = _entry(at: indexPath) else { return }
             onSelect(SourceAppsView.SourceAppRoute(source: entry.source, app: entry.app))
         }
     }
     
     // Only the sorted lists have sections with titles.
     func tableView(_ tableView: UITableView, heightForHeaderInSection section: Int) -> CGFloat {
-        sortOption == .default ? 0 : UITableView.automaticDimension
+        _content?.query.sortOption == .default ? 0 : UITableView.automaticDimension
     }
     
     func tableView(_ tableView: UITableView, viewForHeaderInSection section: Int) -> UIView? {
-        guard sortOption != .default else { return nil }
+        guard let content = _content, content.query.sortOption != .default, content.sections.indices.contains(section) else { return nil }
         
         let headerView = tableView.dequeueReusableHeaderFooterView(withIdentifier: "SectionHeader")
-        let title = _sortedSectionTitles[section]
+        let title = content.sections[section].title
         
         headerView?.contentConfiguration = UIHostingConfiguration {
             HStack {
@@ -270,21 +285,8 @@ extension SourceAppsTableRepresentableView { class Coordinator: NSObject, UITabl
         return headerView
     }
     
-    func sectionIndexTitles(for tableView: UITableView) -> [String]? {
-        sortOption == .name ? _sortedSectionTitles : nil
-    }
-    
-    func tableView(_ tableView: UITableView, sectionForSectionIndexTitle title: String, at index: Int) -> Int {
-        _sortedSectionTitles.firstIndex(of: title) ?? 0
-    }
-    
     func tableView(_ tableView: UITableView, contextMenuConfigurationForRowAt indexPath: IndexPath, point: CGPoint) -> UIContextMenuConfiguration? {
-        let entry: (source: ASRepository, app: ASRepository.App)
-        switch sortOption {
-        case .default: entry = _sortedApps[indexPath.row]
-        case .name: entry = _groupedAppsByNameFirstLetter[_sortedSectionTitles[indexPath.section]]?[indexPath.row] ?? _sortedApps[indexPath.row]
-        case .date: entry = _groupedAppsByDate[_sortedSectionTitles[indexPath.section]]?[indexPath.row] ?? _sortedApps[indexPath.row]
-        }
+        guard _columns == 1, let entry = _entry(at: indexPath) else { return nil }
         
         return UIContextMenuConfiguration(
             identifier: nil,

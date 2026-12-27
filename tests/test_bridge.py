@@ -29,6 +29,13 @@ class Bridge(unittest.TestCase):
             if msg.get("id") == 1:
                 return msg
 
+    def test_mac(self):
+        mac = self.ask("mac.info")["result"]
+        if mac:  # Intel Macs cannot run iOS apps
+            self.assertRegex(mac["id"], r"^[0-9A-F]{8}-[0-9A-F]{16}$")
+            self.assertEqual(mac["name"], "This Mac")
+            self.assertTrue(mac["model"] and mac["type"].startswith("Mac") and mac["os"])
+
     def test_protocol(self):
         self.assertIn("identities", self.ask("certs.list")["result"])
         self.assertIn("items", self.ask("tweaks.list")["result"])
@@ -57,6 +64,37 @@ class Bridge(unittest.TestCase):
         self.assertTrue(os.path.exists(os.path.join(tmp, ".Trash", "Demo.ipa")))
         self.assertEqual([i["installable"] for i in self.ask("signed.list")["result"]["items"]], [False])
         self.assertIn("error", self.ask("signed.open", path=done["path"]))
+        self.p.stdin.close()
+        self.assertEqual(self.p.wait(5), 0)
+
+    def test_import(self):
+        self.p.stdin.close()
+        self.p.wait(5)
+        tmp = os.path.realpath(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp)
+        os.makedirs(os.path.join(tmp, ".Trash"))
+        ipa, downloads = make_ipa(tmp), os.path.join(tmp, "library", "downloads")
+        self.start(SIGN_LIBRARY=os.path.join(tmp, "library"), HOME=tmp)
+        self.assertEqual(self.ask("imported.list")["result"]["items"], [])
+        self.assertIn("error", self.ask("imported.add", path="/etc/hosts"))
+        broken = os.path.join(tmp, "Broken.ipa")
+        with open(broken, "w") as f:
+            f.write("no zip")
+        self.assertIn("error", self.ask("imported.add", path=broken))
+        first = self.ask("imported.add", path=ipa)["result"]
+        self.assertEqual(first, os.path.join(downloads, "Demo.ipa"))
+        self.assertTrue(os.path.exists(ipa))
+        self.assertEqual(self.ask("imported.add", path=ipa)["result"], first)  # the same app again
+        self.assertEqual(self.ask("imported.add", path=first)["result"], first)
+        with open(ipa, "ab") as f:
+            f.write(b"\0")  # another file with the same name replaces nothing
+        self.assertEqual(self.ask("imported.add", path=ipa)["result"], os.path.join(downloads, "Demo-2.ipa"))
+        self.assertEqual(sorted(os.listdir(downloads)), ["Demo-2.ipa", "Demo.ipa"])
+        self.assertEqual({i["name"] for i in self.ask("imported.list")["result"]["items"]}, {"Demo"})
+        self.assertIn("error", self.ask("imported.delete", path=ipa))
+        self.assertIsNone(self.ask("imported.delete", path=first)["result"])
+        self.assertEqual(len(self.ask("imported.list")["result"]["items"]), 1)
+        self.assertTrue(os.path.exists(os.path.join(tmp, ".Trash", "Demo.ipa")))
         self.p.stdin.close()
         self.assertEqual(self.p.wait(5), 0)
 

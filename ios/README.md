@@ -24,7 +24,7 @@ Eine veränderte Version von [Ksign](https://github.com/Nyasami/Ksign) von Nyasa
 
 Aufbau und Aussehen folgen der Mac-App. Die gemeinsamen Bausteine liegen in `Sign/Views/Design/`.
 
-- Drei Bereiche: **Bibliothek**, **Store** (alle Quellen) und **Einstellungen**. In der Bibliothek wechselt ein Schalter aus Liquid Glass zwischen heruntergeladenen und signierten Apps.
+- Drei Bereiche: **Bibliothek**, **Store** (alle Quellen) und **Einstellungen**. In der Bibliothek wechselt ein Schalter aus Liquid Glass zwischen importierten und signierten Apps.
 - Zertifikate, Tweaks, Downloads und Dateien stehen in den Einstellungen, die wie die Einstellungen-App von iOS aufgebaut sind. Auf dem iPad gibt es sie zusätzlich in der Seitenleiste, zusammen mit den Quellen.
 - Signieren ist eine Seite in der Farbe des App-Icons: bearbeiten, signieren, installieren. Die Leiste mit Zertifikat und Knopf bleibt immer sichtbar.
 - Beim Installieren erscheint nur die Frage von iOS, ohne Browser. Lässt iOS das mit dem verwendeten Zertifikat nicht zu, öffnet sich wie früher eine Safari-Seite.
@@ -35,6 +35,7 @@ Aufbau und Aussehen folgen der Mac-App. Die gemeinsamen Bausteine liegen in `Sig
 - Aktionen für einen Eintrag liegen im Kontextmenü (gedrückt halten), es gibt keine Knöpfe mit drei Punkten.
 - Die Dateien-App und **Einstellungen → Dateien** zeigen IPA-Dateien als normales iOS-Dokument mit dem Icon der enthaltenen App. Das macht die Quick-Look-Erweiterung `Thumbnail`. Sie benutzt den Code der Mac-App in `../mac/Thumbnail/`, ihre `Info.plist` liegt in `Thumbnail/`. Wird Sign ohne App-Erweiterungen signiert, bleibt das Sign-Icon auf dem Dokument.
 - Der Store merkt sich, welche Version einer App schon geladen ist, und zeigt dann **Signieren** statt **Laden**. Die Herkunft steht in `Imported.source`.
+- Downloads aus dem Store zeigen ab iOS 26 auf dem Sperrbildschirm und in der Dynamic Island das Icon und den Namen der App. Das macht die Erweiterung `DownloadActivity`. Downloads über einen Link behalten die Anzeige von iOS mit Sign-Icon und Dateinamen. Diese erscheint mit dem Namen der App auch im Store, wenn Sign ohne App-Erweiterungen signiert wurde, Live-Aktivitäten aus sind oder **Im Hintergrund aktiv bleiben** ausgeschaltet ist.
 
 ### Kopplung mit dem Mac
 

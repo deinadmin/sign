@@ -39,7 +39,7 @@ struct SigningOptionsView: View {
                         temporaryValue: temporaryOptions?.removeApp
                 )
             } footer: {
-                Text(.localized("This will remove app after signed (Downloaded apps)"))
+                Text(.localized("This will remove app after signed (Imported apps)"))
             }
         } else {
             NBSection(.localized("General")) {

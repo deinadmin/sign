@@ -22,7 +22,7 @@ struct ResetView: View {
     }
 	
 	private func _cacheSize() -> String {
-		var totalCacheSize = URLCache.shared.currentDiskUsage
+		var totalCacheSize = URLCache.shared.currentDiskUsage + SourcesViewModel.shared.store.size
 		if let nukeCache = ImagePipeline.shared.configuration.dataCache as? DataCache {
 			totalCacheSize += nukeCache.totalSize
 		}
@@ -139,6 +139,7 @@ extension ResetView {
 	
 	static func clearNetworkCache() {
 		URLCache.shared.removeAllCachedResponses()
+		SourcesViewModel.shared.store.removeAll()
 		HTTPCookieStorage.shared.removeCookies(since: Date.distantPast)
 		
 		if let dataCache = ImagePipeline.shared.configuration.dataCache as? DataCache {

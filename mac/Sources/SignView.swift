@@ -1,90 +1,22 @@
 import SwiftUI
 
+/// The library, and the way of one app from it: options, signing, installing.
 struct SignView: View {
     /// Passed in, not read from the store: a screen that is animating out keeps its
-    /// last phase instead of switching to the start screen on the way.
+    /// last phase instead of switching to the library on the way.
     let phase: Phase
 
     var body: some View {
         ZStack {
             switch phase {
-            case .empty: Welcome().transition(.blurReplace)
-            case .opening: ProgressView().transition(.opacity)
-            case .editing: Editor().transition(.blurReplace)
-            case .signing(let step): Signing(step: step).transition(.blurReplace)
-            case .installing(let app): InstallView(app: app).transition(.blurReplace)
+            case .empty: LibraryView().page()
+            case .opening: ProgressView().page()
+            case .editing: Editor().page()
+            case .signing(let step): Signing(step: step).page()
+            case .installing(let app): InstallView(app: app).page()
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-}
-
-// MARK: - Start
-
-private struct Welcome: View {
-    @Environment(Store.self) private var store
-    @State private var hovering = false
-
-    var body: some View {
-        VStack(spacing: 0) {
-            Spacer()
-            Button { store.chooseIPA() } label: {
-                Image(systemName: "arrow.down.app")
-                    .font(.system(size: 68, weight: .ultraLight))
-                    .foregroundStyle(.tint)
-                    .symbolEffect(.bounce.down, value: hovering)
-                    .frame(width: 148, height: 148)
-                    .contentShape(.rect(cornerRadius: 34))
-                    .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 34))
-            }
-            .buttonStyle(.plain)
-            .scaleEffect(hovering ? 1.03 : 1)
-            .animation(.bouncy, value: hovering)
-            .onHover { hovering = $0 }
-            .accessibilityLabel("Choose an IPA file")
-            Text("Drop an app to sign")
-                .font(.title.weight(.semibold))
-                .padding(.top, 28)
-            Text("Drag an IPA file here, or click to choose one.")
-                .foregroundStyle(.secondary)
-                .padding(.top, 4)
-            Spacer()
-            if !store.recents.isEmpty {
-                VStack(spacing: 14) {
-                    Text("Recent").font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
-                    HStack(alignment: .top, spacing: 12) {
-                        ForEach(store.recents) { app in RecentApp(app: app) }
-                    }
-                }
-                .padding(.bottom, 36)
-                .transition(.opacity)
-            }
-        }
-        .frame(maxWidth: .infinity)
-    }
-}
-
-private struct RecentApp: View {
-    @Environment(Store.self) private var store
-    let app: AppInfo
-    @State private var hovering = false
-
-    var body: some View {
-        Button { store.openIPA(URL(filePath: app.path)) } label: {
-            VStack(spacing: 8) {
-                AppIcon(image: app.image, size: 56)
-                Text(app.name).font(.callout).lineLimit(1)
-            }
-            .frame(width: 92)
-            .padding(.vertical, 10)
-            .background(.primary.opacity(hovering ? 0.06 : 0), in: .rect(cornerRadius: 16))
-            .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .animation(.snappy(duration: 0.15), value: hovering)
-        .onHover { hovering = $0 }
-        .help("\(app.name) \(app.version) · \(app.path)")
-        .contextMenu { Button("Show in Finder") { store.reveal(app.path) } }
     }
 }
 
@@ -175,7 +107,7 @@ private struct Editor: View {
             }
             ToolbarItem(placement: .primaryAction) {
                 Button("Close", systemImage: "xmark") { store.done() }
-                    .help("Close this app")
+                    .help("Back to the library")
             }
         }
     }
@@ -246,7 +178,7 @@ private struct Hero: View {
 private extension Contents.Icon {
     /// Menus show images in their own size.
     var menuImage: NSImage? {
-        let image = image
+        let image = image?.copy() as? NSImage  // the other one is shared
         image?.size = NSSize(width: 24, height: 24)
         return image
     }
@@ -335,30 +267,84 @@ private struct Signing: View {
             VStack(spacing: 4) {
                 Text("\(store.draft?.options.signature == SigningOptions.Signature.none ? "Saving" : "Signing") \(store.draft?.name ?? "")").font(.title2.weight(.semibold))
                 Text(step).foregroundStyle(.secondary).contentTransition(.opacity)
+                if let batch = store.batch {
+                    Text("App \(batch.index) of \(batch.count)").font(.callout).foregroundStyle(.tertiary).contentTransition(.numericText())
+                }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
-/// Turns with the clock. As an endless SwiftUI animation the gradient went blank for single frames.
-private struct Ring: View {
+/// Core Animation turns it. It does not stop when the app is busy, and costs the app nothing.
+private struct Ring: NSViewRepresentable {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let color: Color
-    @State private var start = Date.now
 
-    var body: some View {
-        TimelineView(.animation) { timeline in
-            let turns = timeline.date.timeIntervalSince(start) / (reduceMotion ? 6 : 1.4)
-            RoundedRectangle(cornerRadius: 34, style: .continuous)
-                .strokeBorder(AngularGradient(stops: [.init(color: color.opacity(0), location: 0),
-                                                      .init(color: color, location: 0.94),
-                                                      .init(color: color.opacity(0), location: 1)],
-                                              center: .center,
-                                              angle: .degrees(turns.truncatingRemainder(dividingBy: 1) * 360)),
-                              lineWidth: 3)
+    func makeNSView(context: Context) -> RingView { RingView() }
+
+    func updateNSView(_ view: RingView, context: Context) {
+        view.show(color.resolve(in: context.environment).cgColor, duration: reduceMotion ? 6 : 1.4)
+    }
+
+    final class RingView: NSView {
+        private let gradient = CAGradientLayer(), ring = CAShapeLayer()
+        private var duration: Double = 0
+
+        init() {
+            super.init(frame: .zero)
+            wantsLayer = true
+            gradient.type = .conic
+            gradient.startPoint = CGPoint(x: 0.5, y: 0.5)
+            gradient.endPoint = CGPoint(x: 0.5, y: 0)
+            gradient.locations = [0, 0.94, 1]
+            ring.fillColor = nil
+            ring.strokeColor = .black
+            ring.lineWidth = 3
+            layer?.addSublayer(gradient)
+            layer?.mask = ring
+            setAccessibilityElement(false)
         }
-        .transaction { $0.animation = nil }  // step changes must not animate the angle
-        .accessibilityHidden(true)
+
+        required init?(coder: NSCoder) { nil }
+
+        override var isFlipped: Bool { true }
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func layout() {
+            super.layout()
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            ring.frame = bounds
+            ring.path = RoundedRectangle(cornerRadius: 34, style: .continuous).inset(by: 1.5).path(in: bounds).cgPath
+            // The corners must stay inside while it turns.
+            let side = hypot(bounds.width, bounds.height)
+            gradient.bounds = CGRect(x: 0, y: 0, width: side, height: side)
+            gradient.position = CGPoint(x: bounds.midX, y: bounds.midY)
+            CATransaction.commit()
+        }
+
+        /// AppKit drops animations when the view leaves the window.
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            turn()
+        }
+
+        func show(_ color: CGColor, duration: Double) {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            gradient.colors = [color.copy(alpha: 0)!, color, color.copy(alpha: 0)!]
+            CATransaction.commit()
+            guard duration != self.duration else { return }
+            self.duration = duration
+            turn()
+        }
+
+        private func turn() {
+            guard window != nil, duration > 0 else { return }
+            let turn = CABasicAnimation(keyPath: "transform.rotation.z")
+            (turn.fromValue, turn.toValue, turn.duration, turn.repeatCount) = (0, 2 * Double.pi, duration, .infinity)
+            gradient.add(turn, forKey: "turn")
+        }
     }
 }

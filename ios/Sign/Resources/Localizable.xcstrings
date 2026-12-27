@@ -14551,7 +14551,7 @@
         }
       }
     },
-    "This will remove app after signed (Downloaded apps)" : {
+    "This will remove app after signed (Imported apps)" : {
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
@@ -14563,7 +14563,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Dies wird die app nach dem signieren entfernen (Heruntergeladen Apps)"
+            "value" : "Entfernt die App nach dem Signieren (importierte Apps)"
           }
         },
         "vi" : {
@@ -16042,6 +16042,23 @@
         }
       }
     },
+    "Paused" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pausiert"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Paused"
+          }
+        }
+      }
+    },
     "Pair" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -16688,19 +16705,19 @@
         }
       }
     },
-    "No Downloaded Apps" : {
+    "No Imported Apps" : {
       "extractionState" : "manual",
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Keine heruntergeladenen Apps"
+            "value" : "Keine importierten Apps"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "No Downloaded Apps"
+            "value" : "No Imported Apps"
           }
         }
       }

@@ -48,15 +48,19 @@ class Download: Identifiable, @unchecked Sendable, ObservableObject {
 	let onlyArchiving: Bool
 	/// Where the app is in the store, if it comes from there.
 	let origin: URL?
+	/// The name in the store, if it comes from there.
+	let name: String?
     
     init(
 		id: String,
 		url: URL,
 		onlyArchiving: Bool = false,
-		origin: URL? = nil
+		origin: URL? = nil,
+		name: String? = nil
 	) {
 		self.id = id
 		self.origin = origin
+		self.name = name
         self.url = url
 		self.onlyArchiving = onlyArchiving
         self.fileName = url.lastPathComponent
@@ -75,12 +79,17 @@ class DownloadManager: NSObject, ObservableObject {
     private var _session: URLSession!
     
     private func _updateBackgroundAudioState() {
-        if #unavailable(iOS 26.0){
-            if !downloads.isEmpty {
-                BackgroundAudioManager.shared.start()
-            } else  {
-                BackgroundAudioManager.shared.stop()
-            }
+        let isNeeded: Bool
+        if #available(iOS 26.0, *) {
+            // The other downloads are background tasks, which iOS keeps running.
+            isNeeded = !DownloadActivities.shared.isEmpty
+        } else {
+            isNeeded = !downloads.isEmpty
+        }
+        if isNeeded {
+            BackgroundAudioManager.shared.start(for: .download)
+        } else {
+            BackgroundAudioManager.shared.stop(for: .download)
         }
     }
     
@@ -93,14 +102,16 @@ class DownloadManager: NSObject, ObservableObject {
     func startDownload(
 		from url: URL,
 		id: String = UUID().uuidString,
-		origin: URL? = nil
+		origin: URL? = nil,
+		name: String? = nil,
+		iconURL: URL? = nil
 	) -> Download {
         if let existingDownload = downloads.first(where: { $0.url == url }) {
             resumeDownload(existingDownload)
             return existingDownload
         }
         print(id)
-		let download = Download(id: id, url: url, origin: origin)
+		let download = Download(id: id, url: url, origin: origin, name: name)
         
         let task = _session.downloadTask(with: url)
         download.task = task
@@ -108,17 +119,25 @@ class DownloadManager: NSObject, ObservableObject {
         
         downloads.append(download)
 		if #available(iOS 26.0, *) {
-			BackgroundTaskManager.shared.startTask(for: id, filename: url.lastPathComponent)
-		} else {
-			_updateBackgroundAudioState()
+			// Only apps from the store have a name.
+			if name.map({ DownloadActivities.shared.start(for: id, name: $0, iconURL: iconURL) }) != true {
+				BackgroundTaskManager.shared.startTask(for: id, title: name ?? url.lastPathComponent)
+			}
 		}
+		_updateBackgroundAudioState()
         return download
     }
 	
 	/// Downloads an app from the store. Without `version` it is the current one.
 	func startDownload(_ app: ASRepository.App, version: ASRepository.App.Version? = nil) {
 		guard let url = app.downloadURL(of: version) else { return }
-		_ = startDownload(from: url, id: app.currentUniqueId, origin: app.origin(of: version))
+		_ = startDownload(
+			from: url,
+			id: app.currentUniqueId,
+			origin: app.origin(of: version),
+			name: app.currentName,
+			iconURL: app.iconURL
+		)
 	}
 	
 	func startArchive(
@@ -148,12 +167,25 @@ class DownloadManager: NSObject, ObservableObject {
     func cancelDownload(_ download: Download) {
         download.task?.cancel()
         
-        if let index = downloads.firstIndex(where: { $0.id == download.id }) {
-            downloads.remove(at: index)
-            _updateBackgroundAudioState()
-            if #available(iOS 26.0, *) {
-                BackgroundTaskManager.shared.stopTask(for: download.id, success: false)
-            }
+        _remove(download, success: false)
+    }
+    
+    private func _remove(_ download: Download, success: Bool) {
+        guard let index = getDownloadIndex(by: download.id) else { return }
+        downloads.remove(at: index)
+        if #available(iOS 26.0, *) {
+            DownloadActivities.shared.stop(download.id, success: success)
+            BackgroundTaskManager.shared.stopTask(for: download.id, success: success)
+        }
+        _updateBackgroundAudioState()
+    }
+    
+    /// Shows the progress outside of the app.
+    func showProgress(of download: Download) {
+        guard #available(iOS 26.0, *) else { return }
+        let progress = download.overallProgress
+        if !DownloadActivities.shared.update(download.id, progress: progress, isExtracting: download.unpackageProgress > 0) {
+            BackgroundTaskManager.shared.updateProgress(for: download.id, progress: progress)
         }
     }
     
@@ -201,11 +233,9 @@ extension DownloadManager: URLSessionDownloadDelegate {
 				}
 			}
 			DispatchQueue.main.async {
-				if let dl = dl, let index = DownloadManager.shared.getDownloadIndex(by: dl.id) {
-					DownloadManager.shared.downloads.remove(at: index)
-				}
+				if let dl = dl { self._remove(dl, success: err == nil) }
 				if err == nil {
-					self._notifyDownloadCompleted(fileName: url.lastPathComponent)
+					self._notifyDownloadCompleted(fileName: dl?.name ?? url.lastPathComponent)
 				}
 				completion(err)
 			}
@@ -246,6 +276,7 @@ extension DownloadManager: URLSessionDownloadDelegate {
 			}
 		} catch {
 			print("Error handling downloaded file: \(error.localizedDescription)")
+			DispatchQueue.main.async { self._remove(download, success: false) }
 		}
 	}
     
@@ -258,9 +289,7 @@ extension DownloadManager: URLSessionDownloadDelegate {
 			: 0
             download.bytesDownloaded = totalBytesWritten
             download.totalBytes = totalBytesExpectedToWrite
-            if #available(iOS 26.0, *) {
-                BackgroundTaskManager.shared.updateProgress(for: download.id, progress: download.overallProgress)
-            }
+            self.showProgress(of: download)
         }
     }
     
@@ -274,9 +303,7 @@ extension DownloadManager: URLSessionDownloadDelegate {
 		}
 		
 		DispatchQueue.main.async {
-			if let index = self.getDownloadIndex(by: download.id) {
-				self.downloads.remove(at: index)
-			}
+			self._remove(download, success: false)
 		}
     }
     

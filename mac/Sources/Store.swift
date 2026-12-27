@@ -4,12 +4,11 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 enum Pane: String, CaseIterable, Identifiable {
-    case sign, apps, store, certificates, tweaks
+    case library, store, certificates, tweaks
     var id: Self { self }
     var title: String {
         switch self {
-        case .sign: "Sign"
-        case .apps: "Signed Apps"
+        case .library: "Library"
         case .store: "Store"
         case .certificates: "Certificates"
         case .tweaks: "Tweaks"
@@ -17,8 +16,7 @@ enum Pane: String, CaseIterable, Identifiable {
     }
     var symbol: String {
         switch self {
-        case .sign: "signature"
-        case .apps: "square.stack"
+        case .library: "square.stack"
         case .store: "bag"
         case .certificates: "checkmark.seal"
         case .tweaks: "puzzlepiece.extension"
@@ -46,7 +44,9 @@ private struct Event<T: Decodable>: Decodable { let data: T }
 
 @Observable
 final class Store {
-    var pane: Pane = Pane(rawValue: UserDefaults.standard.string(forKey: "pane") ?? "") ?? .sign
+    var pane: Pane = Pane(rawValue: UserDefaults.standard.string(forKey: "pane") ?? "") ?? .library
+    /// The part of the library that is open.
+    var shelf: Shelf = .imported
     var phase: Phase = .empty
     var draft: Draft?
     /// What is inside the app of the draft. Nil until it is read.
@@ -60,13 +60,19 @@ final class Store {
 
     private(set) var devices: [Device] = []
     private(set) var devicesLoaded = false
+    /// This Mac, if it can run iOS apps. It is not in `devices`: it needs no connection and no Xcode.
+    private(set) var mac: Device?
     private(set) var identities: [Identity] = []
     private(set) var incomplete: [IncompleteKey] = []
     private(set) var certificatesLoaded = false
     private(set) var trust: [Identity.ID: Trust] = [:]
     private(set) var tweaks: [Tweak] = []
+    private(set) var importedApps: [AppInfo] = []
     private(set) var signedApps: [AppInfo] = []
-    private(set) var recents: [AppInfo] = []
+    private(set) var appsLoaded = false
+    /// Which one of several apps is being signed.
+    private(set) var batch: (index: Int, count: Int)?
+    var isEnteringLink = false
     private(set) var link: LinkState?
     private(set) var installs: [Device.ID: InstallState] = [:]
     private(set) var serviceStopped = false
@@ -92,7 +98,8 @@ final class Store {
     }
 
     private let bridge = Bridge()
-    private var cameFrom: Pane?
+    /// Counts the apps that were opened. Only the last one gets on the screen.
+    private var openings = 0
     private var started = false
     private var windowIsOpen = false
 
@@ -106,8 +113,9 @@ final class Store {
         if !UserDefaults.standard.bool(forKey: "setupDone") { setup = Setup(self) }
         catalog.onError = { [weak self] in self?.error = $0 }
         catalog.onDownload = { [weak self] file in
+            guard let self else { return }
             // Do not take the user away from something else.
-            guard let self, pane == .store, setup == nil, case .empty = phase else { return }
+            guard pane == .store, setup == nil, case .empty = phase else { return attempt { try await self.loadApps() } }
             openIPA(file)
         }
     }
@@ -220,6 +228,7 @@ final class Store {
         catalog.open(Runtime.library)
         watchDevices()
         reload()
+        attempt { self.mac = try await self.bridge.call("mac.info", as: Device?.self) }
         sync.start()
     }
 
@@ -237,7 +246,7 @@ final class Store {
 
     func finishSetup() {
         UserDefaults.standard.set(true, forKey: "setupDone")
-        withAnimation(.smooth(duration: 0.5)) { setup = nil; pane = .sign }
+        withAnimation(.smooth(duration: 0.5)) { setup = nil; pane = .library }
     }
 
     func inspect(_ folder: URL) async throws -> Setup.Contents {
@@ -302,9 +311,11 @@ final class Store {
     /// Everything can be dropped anywhere.
     func open(_ urls: [URL]) {
         guard setup == nil else { return }
+        let types = ["ipa", "tipa"]
+        openIPAs(urls.filter { types.contains($0.pathExtension.lowercased()) })
         for url in urls {
             switch url.pathExtension.lowercased() {
-            case "ipa", "tipa": openIPA(url)
+            case let type where types.contains(type): break
             case "dylib", "deb", "framework", "bundle": addTweak(url)
             case "p12", "pfx", "mobileprovision", "zip": addCertificate(url)
             case let type where draft != nil && ["png", "jpg", "jpeg", "heic"].contains(type): draft?.icon = .file(url)
@@ -317,31 +328,32 @@ final class Store {
     }
 
     func chooseIPA() {
-        if let url = Self.choose("Open", ["ipa", "tipa"]) { openIPA(url) }
+        openIPAs(Self.choose("Open", ["ipa", "tipa"], several: true))
     }
 
     func chooseTweak() {
-        if let url = Self.choose("Add", ["dylib", "deb", "framework", "bundle"]) { addTweak(url) }
+        if let url = Self.choose("Add", ["dylib", "deb", "framework", "bundle"]).first { addTweak(url) }
     }
 
     func chooseCertificate() {
-        if let url = Self.choose("Add", ["p12", "pfx", "mobileprovision", "zip"], folders: true) { addCertificate(url) }
+        if let url = Self.choose("Add", ["p12", "pfx", "mobileprovision", "zip"], folders: true).first { addCertificate(url) }
     }
 
     func chooseIcon() {
-        if let url = Self.choose("Use Icon", ["png", "jpg", "jpeg", "heic"]) { draft?.icon = .file(url) }
+        if let url = Self.choose("Use Icon", ["png", "jpg", "jpeg", "heic"]).first { draft?.icon = .file(url) }
     }
 
     func chooseEntitlements() {
-        if let url = Self.choose("Use File", ["entitlements", "plist", "xml"]) { draft?.entitlements = url }
+        if let url = Self.choose("Use File", ["entitlements", "plist", "xml"]).first { draft?.entitlements = url }
     }
 
-    private static func choose(_ prompt: String, _ extensions: [String], folders: Bool = false) -> URL? {
+    private static func choose(_ prompt: String, _ extensions: [String], folders: Bool = false, several: Bool = false) -> [URL] {
         let panel = NSOpenPanel()
         panel.prompt = prompt
         panel.allowedContentTypes = extensions.compactMap { UTType(filenameExtension: $0) }
         panel.canChooseDirectories = folders
-        return panel.runModal() == .OK ? panel.url : nil
+        panel.allowsMultipleSelection = several
+        return panel.runModal() == .OK ? panel.urls : []
     }
 
     func reveal(_ path: String) {
@@ -403,7 +415,7 @@ final class Store {
     /// "Carl's iPad", or a count for devices this Mac does not know.
     func deviceNames(_ identity: Identity) -> String {
         if identity.allDevices { return "All devices" }
-        let known = devices.filter { identity.devices.contains($0.id) }.map(\.name)
+        let known = ([mac].compactMap { $0 } + devices).filter { identity.devices.contains($0.id) }.map(\.name)
         let rest = identity.devices.count - known.count
         let other = rest == 0 ? [] : [known.isEmpty ? "\(rest) \(rest == 1 ? "device" : "devices")" : "\(rest) more"]
         return (known + other).joined(separator: ", ")
@@ -421,11 +433,11 @@ final class Store {
     }
 
     func addTweak(_ url: URL) {
-        if case .editing = phase, pane == .sign {} else { pane = .tweaks }
+        if case .editing = phase, pane == .library {} else { pane = .tweaks }
         attempt {
             let path = try await self.bridge.call("tweaks.add", ["path": url.path], as: String.self)
             try await self.loadTweaks()
-            if case .editing = self.phase, self.pane == .sign { self.draft?.tweaks.insert(path) }
+            if case .editing = self.phase, self.pane == .library { self.draft?.tweaks.insert(path) }
         }
     }
 
@@ -436,28 +448,128 @@ final class Store {
         }
     }
 
-    // MARK: Sign and install
+    // MARK: Library
 
     private func loadApps() async throws {
         struct Reply: Decodable { let items: [AppInfo] }
         let items = try await bridge.call("signed.list", as: Reply.self).items
-        let recent = try await bridge.call("ipa.recent", as: [AppInfo].self)
-        withAnimation(.smooth) { (signedApps, recents) = (items, recent) }
+        let imported = try await bridge.call("imported.list", as: Reply.self).items
+        withAnimation(.smooth) { (signedApps, importedApps, appsLoaded) = (items, imported, true) }
+        catalog.findDownloads()
     }
 
+    /// One app opens right away. Several ones only get into the library.
+    private func openIPAs(_ urls: [URL]) {
+        if case .signing = phase {} else if urls.count == 1 { return openIPA(urls[0]) }
+        guard !urls.isEmpty else { return }
+        importIPAs(urls)
+    }
+
+    private func importIPAs(_ urls: [URL]) {
+        if case .empty = phase { withAnimation(.smooth) { pane = .library } }
+        attempt {
+            var problems: [String] = []
+            for url in urls {
+                do { try await self.bridge.run("imported.add", ["path": url.path]) } catch {
+                    problems.append("\(url.lastPathComponent): \(error.localizedDescription)")
+                }
+            }
+            try await self.loadApps()
+            if problems.count < urls.count { withAnimation(.smooth) { self.shelf = .imported } }
+            if !problems.isEmpty { self.error = problems.joined(separator: "\n") }
+        }
+    }
+
+    /// Loads an IPA file from the web into the library.
+    func download(_ link: String) {
+        let text = link.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        guard let url = URL(string: text.contains("://") ? text : "https://" + text), url.scheme == "https", url.host()?.contains(".") == true else {
+            error = "Enter an address that starts with https://"
+            return
+        }
+        withAnimation(.smooth) {
+            shelf = .imported
+            if case .empty = phase { pane = .library }
+        }
+        catalog.download(link: url) { [weak self] file in
+            guard let self else { return }
+            try await bridge.run("imported.add", ["path": file.path])
+            try await loadApps()
+        }
+    }
+
+    func deleteApps(_ apps: [AppInfo]) {
+        attempt {
+            var problem: Error?
+            for app in apps {
+                let method = self.importedApps.contains(app) ? "imported.delete" : "signed.delete"
+                do { try await self.bridge.run(method, ["path": app.path]) } catch { problem = error }
+            }
+            try await self.loadApps()
+            if let problem { throw problem }
+        }
+    }
+
+    func contents(of app: AppInfo) async -> Contents? {
+        try? await bridge.call("ipa.contents", ["path": app.path], as: Contents.self)
+    }
+
+    /// The certificate an app was signed with, if it is still here.
+    func identity(of app: AppInfo) -> Identity? {
+        app.profile.flatMap { profile in identities.first { $0.id.hasSuffix("-" + profile) } }
+    }
+
+    func certificateProblem(of app: AppInfo) -> (text: String, isBad: Bool)? {
+        guard let expires = app.expires.map(Date.init(timeIntervalSince1970:)) else { return nil }
+        if expires < .now { return ("Certificate expired", true) }
+        if let identity = identity(of: app) {
+            if trust[identity.id] == .revoked { return ("Certificate revoked", true) }
+            if trust[identity.id] == .expired { return ("Certificate expired", true) }
+        }
+        guard expires < .now + 14 * 86400 else { return nil }
+        return ("Certificate expires \(expires.formatted(.relative(presentation: .named)))", false)
+    }
+
+    // MARK: Sign and install
+
+    /// Imports the app if it is not in the library yet, and shows its options.
     func openIPA(_ url: URL) {
         if case .signing = phase { return }
         closeSession()
-        withAnimation(.smooth) { pane = .sign; phase = .opening }
+        openings += 1
+        let opening = openings
+        // Most apps open faster than the screen fades to a spinner and on to the options.
+        let waiting = Task {
+            try await Task.sleep(for: .seconds(0.3))
+            if opening == openings { withAnimation { pane = .library; phase = .opening } }
+        }
         Task {
             do {
-                let app = try await bridge.call("ipa.open", ["path": url.path], as: AppInfo.self)
+                let path = try await bridge.call("imported.add", ["path": url.path], as: String.self)
+                let app = try await bridge.call("ipa.open", ["path": path], as: AppInfo.self)
+                waiting.cancel()
+                guard opening == openings else { return try await loadApps() }
+                if path != url.path { shelf = .imported }
                 contents = nil
-                withAnimation(.smooth) { draft = newDraft(app); phase = .editing }
+                withAnimation { (draft, pane, phase) = (newDraft(app), .library, .editing) }
+                let shown = ContinuousClock.now
                 let contents = try await bridge.call("ipa.contents", ["path": app.path], as: Contents.self)
-                if draft?.app.path == app.path { withAnimation(.smooth) { self.contents = contents } }
+                try? await Task.sleep(until: shown + .seconds(0.5))  // they change the page, so not while it fades in
+                if draft?.app.path == app.path { self.contents = contents }
+                try await loadApps()
             } catch {
-                withAnimation(.smooth) { phase = draft == nil ? .empty : .editing }
+                waiting.cancel()
+                if opening == openings {
+                    withAnimation {
+                        pane = .library
+                        // The app that was open before is still there, but its session is closed.
+                        switch phase {
+                        case .opening, .installing: phase = draft == nil ? .empty : .editing
+                        default: break
+                        }
+                    }
+                }
                 self.error = error.localizedDescription
             }
         }
@@ -477,18 +589,16 @@ final class Store {
     func suggestBundleID() { draft?.suggestBundleID(defaults, identity) }
 
     func sign() {
-        guard case .editing = phase, let draft, draft.problem == nil else { return }
-        var parameters: [String: Any] = ["path": draft.app.path, "options": draft.parameters]
-        if draft.options.needsCertificate {
-            guard let identity else { return }
-            parameters["identity"] = identity.id
-        }
-        withAnimation(.smooth) { phase = .signing("Unpacking") }
+        guard case .editing = phase, let draft, draft.problem == nil, let parameters = parameters(for: draft) else { return }
+        withAnimation { phase = .signing("Unpacking") }
+        let shown = ContinuousClock.now
         Task {
             do {
                 let result = try await bridge.call("ipa.sign", parameters, as: Installable.self)
-                show(result, from: .sign)
-                if result.originalRemoved { catalog.findDownloads() }
+                // A small app is done before this screen has faded in. The next one would cut it off.
+                try? await Task.sleep(until: shown + .seconds(0.8))
+                shelf = .signed
+                show(result)
                 try await loadApps()
             } catch {
                 withAnimation(.smooth) { phase = .editing }
@@ -497,20 +607,56 @@ final class Store {
         }
     }
 
+    /// For `ipa.sign` in Python. Nil if the certificate is missing.
+    private func parameters(for draft: Draft) -> [String: Any]? {
+        var parameters: [String: Any] = ["path": draft.app.path, "options": draft.parameters]
+        if draft.options.needsCertificate {
+            guard let identity else { return nil }
+            parameters["identity"] = identity.id
+        }
+        return parameters
+    }
+
+    var canSignWithDefaults: Bool { !defaults.options.needsCertificate || identity != nil }
+
+    /// Signs several apps one after the other, with the options from the settings.
+    func sign(_ apps: [AppInfo]) {
+        guard case .empty = phase, !apps.isEmpty, canSignWithDefaults else { return }
+        phase = .signing("Unpacking")
+        Task {
+            var problems: [String] = []
+            for (index, app) in apps.enumerated() {
+                let draft = newDraft(app)
+                withAnimation(.smooth) { (self.draft, batch, phase) = (draft, (index + 1, apps.count), .signing("Unpacking")) }
+                do {
+                    if let problem = draft.problem { throw BridgeError(message: problem) }
+                    guard let parameters = parameters(for: draft) else { throw BridgeError(message: "The certificate is missing.") }
+                    try await bridge.run("ipa.sign", parameters)
+                } catch { problems.append("\(app.name): \(error.localizedDescription)") }
+            }
+            try? await bridge.run("install.close")  // every app opens for installing
+            try? await loadApps()
+            withAnimation(.smooth) {
+                if problems.count < apps.count { shelf = .signed }
+                (draft, batch, phase) = (nil, nil, .empty)
+            }
+            if !problems.isEmpty { error = problems.joined(separator: "\n") }
+        }
+    }
+
     func install(_ app: AppInfo) {
         if case .signing = phase { return }
         attempt {
             let result = try await self.bridge.call("signed.open", ["path": app.path], as: Installable.self)
             self.draft = nil
-            self.show(result, from: .apps)
+            self.show(result)
         }
     }
 
-    private func show(_ result: Installable, from pane: Pane) {
+    private func show(_ result: Installable) {
         link = nil
         installs = [:]
-        cameFrom = pane
-        withAnimation(.smooth(duration: 0.5)) { self.pane = .sign; phase = .installing(result) }
+        withAnimation(.smooth(duration: 0.5)) { pane = .library; phase = .installing(result) }
         if windowIsOpen { newLink() }
     }
 
@@ -521,13 +667,6 @@ final class Store {
 
     func install(on device: Device) {
         attempt { try await self.bridge.run("install.device", ["udid": device.id]) }
-    }
-
-    func deleteApp(_ app: AppInfo) {
-        attempt {
-            try await self.bridge.run("signed.delete", ["path": app.path])
-            try await self.loadApps()
-        }
     }
 
     var isTransferring: Bool {
@@ -543,7 +682,6 @@ final class Store {
     func done() {
         closeSession()
         withAnimation(.smooth) {
-            if case .installing = phase, let cameFrom { pane = cameFrom }
             phase = .empty
             draft = nil
         }

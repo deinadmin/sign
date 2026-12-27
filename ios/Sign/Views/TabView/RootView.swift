@@ -39,7 +39,6 @@ struct RootView: View {
 private struct SidebarTabs: View {
 	@Environment(\.horizontalSizeClass) private var horizontalSizeClass
 	@AppStorage("sign.sidebar") private var _customization = TabViewCustomization()
-	@StateObject private var _sources = SourcesViewModel.shared
 	@State private var _isAddingPresenting = false
 	@State private var _selection: Selection = .page(.library)
 
@@ -94,7 +93,7 @@ private struct SidebarTabs: View {
 				ForEach(_allSources, id: \.objectID) { source in
 					Tab(value: Selection.source(source.objectID)) {
 						NavigationStack {
-							SourceAppsView(object: [source], viewModel: _sources)
+							SourceAppsView(object: [source], viewModel: .shared)
 						}
 						.activityBar()
 					} label: {

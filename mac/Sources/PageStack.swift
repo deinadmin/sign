@@ -31,7 +31,7 @@ struct PageStack<Item: Identifiable, List: View, Page: View>: View {
             if let shown {
                 page(shown)
                     .id(shown.id)
-                    .clipShape(Column())
+                    .clipShape(ColumnShape())
                     .background {
                         Color(nsColor: .windowBackgroundColor).ignoresSafeArea(edges: .vertical)
                             .shadow(color: .black.opacity(position < 1 ? 0.25 : 0), radius: 14)
@@ -41,7 +41,7 @@ struct PageStack<Item: Identifiable, List: View, Page: View>: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .clipShape(Column())
+        .clipShape(ColumnShape())
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .background { BackSwipe(isEnabled: item != nil, move: move, end: end) }
         .onChange(of: item?.id) {
@@ -79,11 +79,11 @@ struct PageStack<Item: Identifiable, List: View, Page: View>: View {
     private func settle() {
         if item == nil { shown = nil } else if position == 1 { isCovered = true }
     }
+}
 
-    /// Cuts off what is next to the column, but not what is below the toolbar.
-    private struct Column: Shape {
-        nonisolated func path(in rect: CGRect) -> Path { Path(rect.insetBy(dx: 0, dy: -200)) }
-    }
+/// Cuts off what is next to the column, but not what is below the toolbar.
+struct ColumnShape: Shape {
+    nonisolated func path(in rect: CGRect) -> Path { Path(rect.insetBy(dx: 0, dy: -200)) }
 }
 
 /// The gesture that goes back in Safari and the Finder, if it is on in System Settings under Trackpad.

@@ -58,7 +58,7 @@ extension DownloadedAppsView {
 	private var _empty: some View {
 		CenteredPage {
 			EmptyState(
-				title: isLibraryEmpty ? .localized("No Apps Yet") : .localized("No Downloaded Apps"),
+				title: isLibraryEmpty ? .localized("No Apps Yet") : .localized("No Imported Apps"),
 				symbol: "square.stack",
 				text: isLibraryEmpty
 					? .localized("Your library is empty. Where should the first app come from?")
@@ -100,25 +100,7 @@ extension DownloadedAppsView {
 // MARK: - Extension: View (Apps)
 extension DownloadedAppsView {
 	private var _list: some View {
-		List(selection: $state.selected) {
-			if _certificates.isEmpty {
-				Section { _certificatePrompt.padding(.vertical, 4) }
-			}
-			Section {
-				ForEach(_found, id: \.uuid) { app in
-					_row(app).tag(app.uuid ?? "")
-				}
-			}
-		}
-		.listStyle(.insetGrouped)
-		.scrollContentBackground(.hidden)
-		.column()
-		.environment(\.editMode, $state.editMode)
-		.overlay {
-			if _found.isEmpty, !state.searchText.isEmpty {
-				EmptyState(title: .localized("No Results"), symbol: "magnifyingglass", text: state.searchText)
-			}
-		}
+		AppCollection(apps: _found, state: $state, notice: _certificates.isEmpty ? _certificatePrompt : nil, row: _row)
 	}
 
 	private func _row(_ app: Imported) -> some View {

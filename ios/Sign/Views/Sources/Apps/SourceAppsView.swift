@@ -8,6 +8,7 @@
 import SwiftUI
 import AltSourceKit
 import NimbleViews
+import Nuke
 import UIKit
 
 // MARK: - Extension: View (Enil)
@@ -32,7 +33,9 @@ struct SourceAppsView: View {
     @AppStorage("sign.sortOptionRawValue") private var _sortOptionRawValue: String = SortOption.default.rawValue
     @AppStorage("sign.sortAscending") private var _sortAscending: Bool = true
     
-    @State private var _sortOption: SortOption = .default
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    
+    @State private var _sortOption = SortOption(rawValue: UserDefaults.standard.string(forKey: "sign.sortOptionRawValue") ?? "") ?? .default
     @State private var _selectedRoute: SourceAppRoute?
     
     @State private var _searchText = ""
@@ -52,20 +55,24 @@ struct SourceAppsView: View {
     var object: [AltSource]
     @ObservedObject var viewModel: SourcesViewModel
     
-    private var _repositories: [ASRepository] {
-        object.compactMap { viewModel.sources[$0] }
+    private var _urls: [URL] { object.compactMap(\.sourceURL) }
+    private var _repositories: [StoreSource] {
+        _urls.compactMap { url in viewModel.store.repositories[url].map { StoreSource(url: url, repository: $0) } }
     }
     
     // MARK: Body
     var body: some View {
+        let store = viewModel.store, urls = _urls, repositories = _repositories
         ZStack {
-            if !_repositories.isEmpty {
+            if !repositories.isEmpty {
                 SourceAppsTableRepresentableView(
-                    sources: _repositories,
+                    sources: repositories,
                     searchText: $_searchText,
                     sortOption: $_sortOption,
                     sortAscending: $_sortAscending,
-                    onSelect: {self._selectedRoute = $0}
+                    columns: horizontalSizeClass.showsAppGrid ? 2 : 1,
+                    onSelect: { self._selectedRoute = $0 },
+                    onRefresh: { await store.refresh(urls) }
                 )
                 .ignoresSafeArea()
             } else if object.isEmpty {
@@ -78,8 +85,9 @@ struct SourceAppsView: View {
                         .prominent()
                         .controlSize(.large)
                 }
-            } else if !viewModel.isFinished {
-                ProgressView()
+            } else if !urls.allSatisfy({ store.problems[$0] != nil && !store.isLoading($0) }) {
+                // Only the first time. Reading from the disk is too fast for a spinner.
+                if urls.allSatisfy(store.isRestored) { ProgressView() } else { Color.clear }
             } else {
                 EmptyState(
                     title: .localized("Could Not Load the Apps"),
@@ -119,27 +127,39 @@ struct SourceAppsView: View {
         }
         .sheet(isPresented: $_isAddingPresenting) { SourcesAddView() }
         .task(id: object) {
-            await viewModel.fetchSources(object)
-        }
-        .onAppear {
-            _sortOption = SortOption(rawValue: _sortOptionRawValue) ?? .default
+            await store.load(urls)
         }
         .onChange(of: _sortOption) { newValue in
             _sortOptionRawValue = newValue.rawValue
         }
         .navigationDestinationIfAvailable(item: $_selectedRoute) { route in
-            SourceAppsDetailView(source: route.source, app: route.app)
+            SourceAppsDetailView(source: route.source, app: route.app, icon: route.icon)
         }
     }
     
     private func _refresh() {
-        Task { await viewModel.fetchSources(object, refresh: true) }
+        Task { await viewModel.store.refresh(_urls) }
     }
     
     struct SourceAppRoute: Identifiable, Hashable {
         let source: ASRepository
         let app: ASRepository.App
+        /// The list has already loaded it, so the page opens with its icon and colors.
+        let icon: UIImage?
         let id: String = UUID().uuidString
+        
+        init(source: ASRepository, app: ASRepository.App) {
+            self.source = source
+            self.app = app
+            // From memory, or from the disk if the memory is full.
+            self.icon = app.iconURL.flatMap {
+                ImagePipeline.shared.cache.cachedImage(for: ImageRequest(url: $0))?.image
+            }
+        }
+        
+        // A source can have thousands of apps, too many to compare.
+        static func == (a: Self, b: Self) -> Bool { a.id == b.id }
+        func hash(into hasher: inout Hasher) { hasher.combine(id) }
     }
 }
 
@@ -147,7 +167,7 @@ struct SourceAppsView: View {
 extension SourceAppsView {
     @ViewBuilder
     private func _linkActions() -> some View {
-        if let repository = _repositories.first, _repositories.count == 1 {
+        if let repository = _repositories.first?.repository, _repositories.count == 1 {
             if let url = repository.website {
                 Button(.localized("Visit Website"), systemImage: "globe") { UIApplication.open(url) }
             }

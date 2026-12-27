@@ -1,12 +1,14 @@
 """What the terminal UI and the Mac app have in common."""
+import filecmp
 import glob
 import hashlib
 import os
 import re
 import shutil
+import subprocess
 
 from . import ipa
-from .paths import BASE, SIGNED, SUPPORT, SignError, load_state, workdir
+from .paths import BASE, DOWNLOADS, SIGNED, SUPPORT, SignError, load_state, unique, workdir
 
 
 def build(app, opt, identity, tmp, step):
@@ -50,11 +52,9 @@ def is_ipa(path):
     return path.lower().endswith((".ipa", ".tipa")) and os.path.isfile(path)
 
 
-def recent_ipas(scan=True):
+def recent_ipas():
     """Last used IPAs, plus those in the current and the Downloads folder."""
     paths = [p for p in load_state().get("recent", []) if os.path.isfile(p)]
-    if not scan:  # the Mac app would trigger a privacy prompt for Downloads
-        return paths
     fresh = set(glob.glob("*.[iI][pP][aA]")) | set(glob.glob(os.path.expanduser("~/Downloads/*.[iI][pP][aA]")))
     fresh = sorted(map(os.path.abspath, fresh), key=lambda p: -os.path.getmtime(p))
     return (paths + [p for p in fresh if p not in paths])[:12]
@@ -62,6 +62,42 @@ def recent_ipas(scan=True):
 
 def signed_files():
     return sorted(glob.glob(os.path.join(glob.escape(SIGNED), "*.ipa")), key=lambda p: -os.path.getmtime(p))
+
+
+def imported_files():
+    """The apps that wait to be signed in the Mac app, newest first."""
+    if not os.path.isdir(DOWNLOADS):
+        return []
+    paths = [os.path.join(DOWNLOADS, n) for n in os.listdir(DOWNLOADS) if not n.startswith(".")]
+    return sorted(filter(is_ipa, paths), key=lambda p: -os.path.getmtime(p))
+
+
+def import_ipa(path):
+    """Copy an app into the library and return the path there. The original stays, and nothing is ever replaced."""
+    if not is_ipa(path):
+        raise SignError("This is not an IPA file.")
+    folder = os.path.realpath(os.path.dirname(path))
+    if folder in (os.path.realpath(DOWNLOADS), os.path.realpath(SIGNED)):
+        return path
+    ipa.App(path)  # fails if there is no app inside
+    for known in imported_files():
+        if os.path.getsize(known) == os.path.getsize(path) and filecmp.cmp(known, path, shallow=False):
+            os.utime(known)  # to the top of the list
+            return known
+    os.makedirs(DOWNLOADS, exist_ok=True)
+    target = unique(os.path.join(DOWNLOADS, os.path.basename(path).lstrip(".")))
+    partial = target + ".partial"  # an interrupted copy must not look finished
+    try:
+        # -c makes a clone that needs no space, if the file is on the same disk.
+        r = subprocess.run(["/bin/cp", "-c", path, partial], capture_output=True, text=True)
+        if r.returncode:
+            raise SignError("The app could not be copied into the library: " + r.stderr.strip())
+        os.utime(partial)
+        os.rename(partial, target)
+    finally:
+        if os.path.exists(partial):
+            os.remove(partial)
+    return target
 
 
 def companion(identity):

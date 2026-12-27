@@ -47,22 +47,7 @@ struct SignedAppsView: View {
 // MARK: - Extension: View
 extension SignedAppsView {
 	private var _list: some View {
-		List(selection: $state.selected) {
-			Section {
-				ForEach(_found, id: \.uuid) { app in
-					_row(app).tag(app.uuid ?? "")
-				}
-			}
-		}
-		.listStyle(.insetGrouped)
-		.scrollContentBackground(.hidden)
-		.column()
-		.environment(\.editMode, $state.editMode)
-		.overlay {
-			if _found.isEmpty, !state.searchText.isEmpty {
-				EmptyState(title: .localized("No Results"), symbol: "magnifyingglass", text: state.searchText)
-			}
-		}
+		AppCollection(apps: _found, state: $state, notice: EmptyView?.none, row: _row)
 	}
 
 	private var _empty: some View {

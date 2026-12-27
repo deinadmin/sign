@@ -18,10 +18,11 @@ SERVICE = "sign-cli"
 
 
 class Profile:
-    def __init__(self, path):
+    def __init__(self, path, raw=None):
         self.path = path
-        with open(path, "rb") as f:
-            raw = f.read()
+        if raw is None:
+            with open(path, "rb") as f:
+                raw = f.read()
         start, end = raw.find(b"<?xml"), raw.find(b"</plist>")
         if start < 0 or end < 0:
             raise SignError("Not a provisioning profile: " + os.path.basename(path))

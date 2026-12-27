@@ -10,13 +10,21 @@ prefix=$(brew --prefix)
 helpers=$contents/Helpers libs=$contents/Frameworks
 mkdir -p $helpers $libs $contents/Resources/{bin,Licenses}
 
+# Copies a file: put <mode> <source> <target>. Not with `install`: it swaps in a temporary file inside the app,
+# which macOS sometimes refuses ("sandbox detected … Operation not permitted").
+put() {
+  rm -f $3
+  cp -X $2 $3
+  chmod $1 $3
+}
+
 rsync -a --delete --exclude __pycache__ --exclude .DS_Store $project/signcli/ $contents/Resources/signcli/
-install -m 755 $project/bin/sign $contents/Resources/bin/sign
+put 755 $project/bin/sign $contents/Resources/bin/sign
 
 # The iPhone app, unsigned. Sign installs it on paired devices with a certificate of the user.
 if [[ -f $project/ios/build/Sign.ipa ]]; then
-  install -m 644 $project/ios/build/Sign.ipa $contents/Resources/Sign.ipa
-  install -m 644 $project/ios/LICENSE "$contents/Resources/Licenses/Sign for iPhone LICENSE.txt"
+  put 644 $project/ios/build/Sign.ipa $contents/Resources/Sign.ipa
+  put 644 $project/ios/LICENSE "$contents/Resources/Licenses/Sign for iPhone LICENSE.txt"
 elif [[ $CONFIGURATION == Release ]]; then
   echo "error: the iPhone app is missing. Run ios/build.sh first (mac/build.sh does)." >&2; exit 1
 fi
@@ -27,7 +35,7 @@ embed() {
   local source=$1 target=$2 dep
   [[ -n ${seen[$target]} ]] && return
   seen[$target]=1
-  install -m 755 $source $target
+  put 755 $source $target
   [[ $target == $libs/* ]] && install_name_tool -id @rpath/${target:t} $target 2>/dev/null
   for dep in $(otool -L $source | awk 'NR > 1 { print $1 }' | grep "^$prefix/"); do
     [[ ${dep:t} == ${source:t} ]] && continue
@@ -48,7 +56,7 @@ embed $openssl/lib/ossl-modules/legacy.dylib $libs/legacy.dylib
 
 for name in zsign cloudflared ${openssl:t} minizip-ng xz zstd; do
   for file in $prefix/opt/$name/(LICENSE|COPYING)*(N.); do
-    install -m 644 $file "$contents/Resources/Licenses/$name ${${file:t}%.txt}.txt"
+    put 644 $file "$contents/Resources/Licenses/$name ${${file:t}%.txt}.txt"
   done
 done
 

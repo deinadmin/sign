@@ -20,7 +20,7 @@ struct OnboardingView: View {
         }
         .safeAreaBar(edge: .bottom, spacing: 0) { StepBar(setup: setup) }
         .background { Ambience(image: NSApp.applicationIconImage) }
-        .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+        .titleBar()
         .dropDestination(for: URL.self) { urls, _ in
             guard setup.step == .certificate else { return false }
             urls.forEach(store.addCertificate)
@@ -71,7 +71,7 @@ private extension Setup {
         switch step {
         case .welcome: "Sign your own apps and install them on your iPhone and iPad."
         case .tools: "Nearly everything is included. The rest comes from Apple."
-        case .library: "Certificates, tweaks and signed apps stay together in one folder."
+        case .library: "Certificates, tweaks and apps stay together in one folder."
         case .certificate: "Drop a .p12 file together with its .mobileprovision, a folder or a ZIP."
         case .extras: "All of this is optional. You find it again in the Sign menu."
         case .ready: "Drop an IPA file anywhere in the window to sign it."

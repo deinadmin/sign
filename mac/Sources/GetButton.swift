@@ -77,7 +77,8 @@ struct GetButton: View {
             catalog.findDownloads()
             if case .done = catalog.download(of: app, version) { store.openIPA(file) }
         } else {
-            catalog.download(app, version: version)
+            // Not right in the action of the button: changes made there do not animate, and it would jump to the circle.
+            Task { catalog.download(app, version: version) }
         }
     }
 }

@@ -8,10 +8,14 @@ struct AppInfo: Decodable, Identifiable, Equatable {
     var date: Double?
     /// Only for signed apps: false if it was saved without a certificate.
     var installable: Bool?
+    /// Only for signed apps: when the provisioning profile ends, and which one it is.
+    var expires: Double?
+    var profile: String?
 
     var id: String { path }
-    var image: NSImage? { icon.flatMap(NSImage.init(data:)) }
+    var image: NSImage? { icon.flatMap(IconCache.image) }
     var sizeText: String { Int64(size).formatted(.byteCount(style: .file)) }
+    var dateText: String { date.map { Date(timeIntervalSince1970: $0).formatted(.relative(presentation: .named)) } ?? "" }
     static func == (a: AppInfo, b: AppInfo) -> Bool { a.path == b.path && a.date == b.date && a.size == b.size }
 }
 
@@ -26,7 +30,7 @@ struct Installable: Decodable {
     let note: String?
     let originalRemoved: Bool
 
-    var image: NSImage? { icon.flatMap(NSImage.init(data:)) }
+    var image: NSImage? { icon.flatMap(IconCache.image) }
     func allows(_ device: Device) -> Bool { allDevices || devices.contains(device.id) }
 }
 
@@ -34,10 +38,22 @@ struct Device: Decodable, Identifiable, Equatable {
     let id, name, model, type, os, link: String
     let online: Bool
 
-    var symbol: String { model.hasPrefix("iPad") ? "ipad" : "iphone" }
+    var isMac: Bool { type.hasPrefix("Mac") }
+    var symbol: String {
+        if isMac {
+            return switch model {
+            case "Mac mini": "macmini"
+            case "Mac Studio": "macstudio"
+            case "Mac Pro": "macpro.gen3"
+            case "iMac": "desktopcomputer"
+            default: "macbook"
+            }
+        }
+        return model.hasPrefix("iPad") ? "ipad" : "iphone"
+    }
     var shortModel: String { model.components(separatedBy: " (").first ?? model }
     var detail: String {
-        [shortModel, os.isEmpty ? "" : "iOS \(os)", link].filter { !$0.isEmpty }.joined(separator: " · ")
+        [shortModel, os.isEmpty ? "" : "\(isMac ? "macOS" : "iOS") \(os)", link].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 }
 
@@ -116,7 +132,7 @@ struct Draft {
         }
         var image: NSImage? {
             switch self {
-            case .file(let url): NSImage(contentsOf: url)
+            case .file(let url): IconCache.image(at: url)
             case .inApp(let icon): icon.image
             }
         }
