@@ -179,6 +179,8 @@ extension ResetView {
 	static func resetAll() {
 		// Before the rest, or the Mac would delete everything as well.
 		SyncManager.shared.forget()
+		InstalledApps.shared.reset()
+		DeviceAccess.shared.reset()
 		clearWorkCache()
 		clearNetworkCache()
 		resetSources()

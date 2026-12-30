@@ -26,6 +26,8 @@ final class SyncManager: ObservableObject {
 		var macSeen: Date?
 		/// The UDID of this device, as the Mac knows it.
 		var udid: String?
+		/// Which pairing file came from the Mac, as a fingerprint. It is not stored again if the user deletes it.
+		var pairingFile: String?
 	}
 
 	@Published private var _saved = Saved()
@@ -60,7 +62,7 @@ final class SyncManager: ObservableObject {
 			let changed = [NSInsertedObjectsKey, NSUpdatedObjectsKey, NSDeletedObjectsKey]
 				.compactMap { note.userInfo?[$0] as? Set<NSManagedObject> }.joined()
 			guard changed.contains(where: { $0 is CertificatePair || $0 is AltSource }) else { return }
-			MainActor.assumeIsolated { self?._syncSoon() }
+			MainActor.assumeIsolated { self?.syncSoon() }
 		}
 	}
 
@@ -101,6 +103,7 @@ final class SyncManager: ObservableObject {
 				let invitation = try await request.send()
 				if let old = _saved.invitation { Task { try? await old.mailbox.close(.phone) } }
 				_saved = Saved(invitation: invitation)
+				InstalledApps.shared.forgetSighting()
 				_save()
 				(problem, question, step, _paired) = (nil, nil, .done, Date())
 				sync()
@@ -152,7 +155,8 @@ final class SyncManager: ObservableObject {
 		_timer?.cancel()
 	}
 
-	private func _syncSoon() {
+	/// For changes that come in groups.
+	func syncSoon() {
 		guard mac != nil, !isSyncing else { return _isAskedAgain = isSyncing }
 		_wait(2)
 	}
@@ -176,7 +180,10 @@ final class SyncManager: ObservableObject {
 		Task {
 			do {
 				var journal = _saved.journal
-				let report = try await Sync.run(&journal, boxes: [mailbox], role: .phone, place: _place, deletions: deletions, thorough: thorough)
+				let report = try await Sync.run(
+					&journal, boxes: [mailbox], role: .phone, place: _place, deletions: deletions, thorough: thorough,
+					installed: InstalledApps.shared.apps
+				)
 				// Unpaired or paired with another Mac in the meantime?
 				if _saved.invitation?.mailbox == mailbox {
 					if report.closed.isEmpty {
@@ -187,6 +194,11 @@ final class SyncManager: ObservableObject {
 							CertificateTrust.shared.learn(udid: udid)
 							Storage.shared.selectFittingCertificate()
 						}
+						if let file = report.pairingFiles[mailbox.id] {
+							let digest = Data(SHA256.hash(data: file)).hex
+							if digest != _saved.pairingFile, (try? DeviceAccess.shared.save(file)) != nil { _saved.pairingFile = digest }
+						}
+						if let sighting = report.sightings[mailbox.id] { InstalledApps.shared.apply(sighting) }
 						problem = report.problems.first
 						if let count = report.question { question = count } else if deletions != .ask || thorough { question = nil }
 						_save()

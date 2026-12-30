@@ -9,12 +9,10 @@ import SwiftUI
 import BackgroundTasks
 import Nuke
 import OSLog
-import IDeviceSwift
 
 @main
 struct SignApp: App {
 	@UIApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
-	let heartbeat = HeartbeatManager.shared
 	@StateObject var accentColorManager = AccentColorManager.shared
 	@StateObject var logsManager = LogsManager.shared
 	let storage = Storage.shared
@@ -35,6 +33,8 @@ struct SignApp: App {
 				}
 				.onChange(of: _scenePhase) { phase in
 					if phase == .active {
+						InstalledApps.shared.check()
+						DeviceAccess.shared.activate()
 						_sync.activate()
 						SourcesViewModel.shared.activate()
 					} else if phase == .background {

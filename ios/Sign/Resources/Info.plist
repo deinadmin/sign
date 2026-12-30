@@ -7,6 +7,8 @@
 		<string>$(PRODUCT_BUNDLE_IDENTIFIER).userTask.*</string>
 		<string>local.sign.ios.refresh</string>
 	</array>
+	<key>CADisableMinimumFrameDurationOnPhone</key>
+	<true/>
 	<key>CFBundleDocumentTypes</key>
 	<array>
 		<dict>
@@ -52,6 +54,34 @@
 				<string>sign</string>
 			</array>
 		</dict>
+	</array>
+	<key>LSApplicationQueriesSchemes</key>
+	<array>
+		<string>localdevvpn</string>
+		<string>signapp-00</string>
+		<string>signapp-01</string>
+		<string>signapp-02</string>
+		<string>signapp-03</string>
+		<string>signapp-04</string>
+		<string>signapp-05</string>
+		<string>signapp-06</string>
+		<string>signapp-07</string>
+		<string>signapp-08</string>
+		<string>signapp-09</string>
+		<string>signapp-10</string>
+		<string>signapp-11</string>
+		<string>signapp-12</string>
+		<string>signapp-13</string>
+		<string>signapp-14</string>
+		<string>signapp-15</string>
+		<string>signapp-16</string>
+		<string>signapp-17</string>
+		<string>signapp-18</string>
+		<string>signapp-19</string>
+		<string>signapp-20</string>
+		<string>signapp-21</string>
+		<string>signapp-22</string>
+		<string>signapp-23</string>
 	</array>
 	<key>NSCameraUsageDescription</key>
 	<string>Sign scans the code on your Mac to pair with it.</string>
@@ -131,5 +161,11 @@
 			</dict>
 		</dict>
 	</array>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_remotepairing._tcp</string>
+	</array>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Sign looks for the connection that paired computers use, to install apps on this device itself.</string>
 </dict>
 </plist>

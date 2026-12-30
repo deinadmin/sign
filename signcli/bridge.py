@@ -56,12 +56,14 @@ class Bridge:
         self.lib = None
         self.session = None
         self.pairing = None
-        self.companions = {}  # installations of the iPhone app from the sidebar
+        self.companions = {}  # installations of the iPhone app from the page of a device
+        self.updates = {}     # installations of new versions from there, by "UDID bundle ID"
         self.watch = None
         self.awake = threading.Event()  # set while there is something to report
         self.last = {}
         self.busy = threading.Lock()  # one signing or unpacking job at a time
         self.importing = threading.Lock()
+        self.looking = threading.Lock()  # one device at a time
 
     def send(self, **msg):
         line = json.dumps(msg, separators=(",", ":")) + "\n"
@@ -110,7 +112,7 @@ class Bridge:
     def do_certs_list(self):
         lib = self.library(fresh=True)
         return {"folder": CERTS, "identities": [{
-            "id": self.identity_id(i), "name": i.key.name, "kind": i.profile.kind, "team": i.profile.team,
+            "id": self.identity_id(i), "name": i.key.name, "kind": i.profile.kind, "team": i.profile.team, "teamID": i.profile.team_id,
             "profileName": i.profile.name, "appID": i.profile.app_id, "expires": calendar.timegm(i.expires.timetuple()),
             "days": i.days, "problem": i.problem, "allDevices": i.profile.all_devices,
             "devices": i.profile.devices or [], "path": i.key.path, "ppq": i.profile.ppq,
@@ -160,7 +162,7 @@ class Bridge:
     def describe(app):
         return {"path": app.path, "name": app.name, "bundleID": app.bundle_id, "version": app.version,
                 "build": app.build, "minOS": app.min_ios, "size": app.size, "extensions": len(app.extensions),
-                "hasWatch": app.has_watch, "encrypted": app.encrypted, "icon": b64(app.icon)}
+                "hasWatch": app.has_watch, "encrypted": app.encrypted, "icon": b64(app.icon), "mark": app.mark}
 
     def do_imported_list(self):
         out = []
@@ -191,22 +193,29 @@ class Bridge:
         found = ipa.App(path).contents()
         return dict(found, icons=[dict(i, data=b64(i["data"])) for i in found["icons"]])
 
+    def prepare(self, path, options, identity):
+        """The app, its options, and the certificate to sign it with."""
+        app = ipa.App(path)
+        opt = ipa.Options(app)
+        for name, value in options.items():
+            if not hasattr(opt, name):
+                raise SignError("Unknown option: " + name)
+            setattr(opt, name, value.strip() if isinstance(value, str) else value)
+            problem = core.check_field(name, getattr(opt, name))
+            if problem:
+                raise SignError(problem)
+        chosen = None
+        if opt.signature == "certificate":
+            chosen = self.identity(identity)
+            if chosen.problem:
+                raise SignError("This certificate cannot be used: " + chosen.problem)
+        if opt.mark and chosen:
+            opt.mark = dict(opt.mark, team=chosen.profile.team_id)
+        return app, opt, chosen
+
     def do_ipa_sign(self, path, options, identity=None):
         with self.busy:
-            app = ipa.App(path)
-            opt = ipa.Options(app)
-            for name, value in options.items():
-                if not hasattr(opt, name):
-                    raise SignError("Unknown option: " + name)
-                setattr(opt, name, value.strip() if isinstance(value, str) else value)
-                problem = core.check_field(name, getattr(opt, name))
-                if problem:
-                    raise SignError(problem)
-            chosen = None
-            if opt.signature == "certificate":
-                chosen = self.identity(identity)
-                if chosen.problem:
-                    raise SignError("This certificate cannot be used: " + chosen.problem)
+            app, opt, chosen = self.prepare(path, options, identity)
             tmp = workdir()
             try:
                 self.last.pop("progress", None)
@@ -313,10 +322,43 @@ class Bridge:
         if s:
             s.close()
 
+    def do_device_apps(self, udid):
+        """All apps on a device that are not from Apple."""
+        with self.looking:
+            return {"items": devices.apps(udid)}
+
+    def do_update_install(self, path, options, identity, udid):
+        """Sign a new version and install it, apart from the app that is open on the install screen."""
+        self.updates.pop(udid + " " + options.get("bundle_id", ""), None)
+        self.last.pop("updates", None)  # it can end the same way as the last time
+        with self.busy:
+            app, opt, chosen = self.prepare(path, options, identity)
+            if not chosen or not chosen.profile.allows(udid):
+                raise SignError("This device is not in the profile.")
+            tmp = workdir()
+            try:
+                folder, output, _ = core.build(app, opt, chosen, tmp, lambda step: None)
+            except BaseException:
+                shutil.rmtree(tmp, ignore_errors=True)
+                raise
+            self.updates[udid + " " + opt.bundle_id] = devices.Install(udid, folder, lambda: shutil.rmtree(tmp, ignore_errors=True))
+            self.awake.set()
+            if opt.remove_original and not os.path.samefile(path, output):
+                try:
+                    trash(path)
+                except OSError:
+                    pass  # it stays in the library, the update goes on
+
     # -- pairing -----------------------------------------------------------
     def companion(self, identity):
         with self.busy:
             return core.companion(self.identity(identity))
+
+    def do_companion_info(self):
+        """Which version of the iPhone app comes with Sign. The build number tells versions apart."""
+        source = core.companion_source()
+        app = source and ipa.App(source)
+        return {"version": app.version, "build": app.build, "icon": b64(app.icon)} if app else None
 
     def do_companion_install(self, udid, identity):
         """Install the iPhone app that comes with Sign."""
@@ -399,7 +441,10 @@ class Bridge:
             jobs = {u: {"state": j.state, "detail": j.detail} for u, j in list(self.companions.items())}
             if jobs:
                 self.event("companions", jobs)
-            if not (w or s or p or any(j["state"] == "running" for j in jobs.values())):
+            updates = {u: {"state": j.state, "detail": j.detail} for u, j in list(self.updates.items())}
+            if updates:
+                self.event("updates", updates)
+            if not (w or s or p or any(j["state"] == "running" for j in [*jobs.values(), *updates.values()])):
                 self.awake.wait()
                 continue
             if w and w.loaded:
@@ -439,7 +484,7 @@ def main():
         with bridge.busy:  # let a running job finish, so its files can be removed
             bridge.do_install_close()
             bridge.do_pair_close()
-            for job in bridge.companions.values():
+            for job in [*bridge.companions.values(), *bridge.updates.values()]:
                 job.cancel()
 
 

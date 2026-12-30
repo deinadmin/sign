@@ -9,6 +9,7 @@ import SwiftUI
 import CoreData
 import PhotosUI
 import NimbleViews
+import SignSync
 
 // MARK: - View
 /// The editor from the Mac app: what to change, then sign, then install.
@@ -20,6 +21,8 @@ struct SigningView: View {
 
 	let app: AppInfoPresentable
 	let signAndInstall: Bool
+	/// The installed app that gets replaced. It is signed the same way again, without asking.
+	let update: Installation?
 
 	private enum Phase: Equatable {
 		case editing, signing, done
@@ -46,6 +49,8 @@ struct SigningView: View {
 	@State private var _signed: Signed?
 	@State private var _installing: AnyApp?
 	@State private var _problem: String?
+	/// Why an update was not signed right away.
+	@State private var _notice: String?
 
 	@State private var _isAltPickerPresenting = false
 	@State private var _isFilePickerPresenting = false
@@ -71,7 +76,8 @@ struct SigningView: View {
 		return id
 	}
 
-	init(app: AppInfoPresentable, signAndInstall: Bool = false) {
+	init(app: AppInfoPresentable, signAndInstall: Bool = false, update: Installation? = nil) {
+		self.update = update
 		self.app = app
 		self.signAndInstall = signAndInstall
 	}
@@ -159,7 +165,9 @@ extension SigningView {
 			} header: {
 				_hero
 			} footer: {
-				if _certificateAppID != nil {
+				if let _notice {
+					Label(_notice, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+				} else if _certificateAppID != nil {
 					Text(.localized("With the App ID of the certificate, the app can use features like push notifications."))
 				}
 			}
@@ -360,6 +368,39 @@ extension SigningView {
 		_minimumVersion = Storage.shared.getAppDirectory(for: app)
 			.flatMap { NSDictionary(contentsOf: $0.appendingPathComponent("Info.plist")) }?["MinimumOSVersion"] as? String
 		_reset()
+		if let update { _startUpdate(of: update) }
+	}
+
+	private func _team(of cert: CertificatePair?) -> String? {
+		cert.flatMap { _trust.profile(of: $0)?.TeamIdentifier.first }
+	}
+
+	/// Signs right away, unless something is different than the last time.
+	private func _startUpdate(of installed: Installation) {
+		if let team = installed.mark.team, team != _team(of: _selectedCertificate) {
+			// iOS only replaces an app with one from the same team.
+			if let index = _certificates.firstIndex(where: { _team(of: $0) == team && !_trust.status(of: $0).isBad && _trust.fits($0) != false }) {
+				_certificate = index
+			} else {
+				_notice = .localized("“%@” was installed with a certificate of another team. iOS will probably refuse the update. If you delete the app first, its data is lost.", arguments: installed.name)
+				return
+			}
+		}
+		let recipe = InstalledApps.shared.recipe(for: installed.id)
+		if recipe == nil {
+			_notice = .localized("Sign does not know how this app was signed. Check the tweaks and options before you sign the update.")
+			return
+		}
+		if _options.injectionFiles.count != recipe?.options.injectionFiles.count {
+			_notice = .localized("A tweak from the last time is missing. Check the tweaks before you sign the update.")
+			return
+		}
+		guard _options.doAdhocSigning || _options.onlyModify || _selectedCertificate.map({ !_trust.status(of: $0).isBad }) == true else { return }
+		Task {
+			// The text fields still write into the options, and the page is still opening.
+			try? await Task.sleep(nanoseconds: 700_000_000)
+			if _phase == .editing, _problem == nil { _start() }
+		}
 	}
 
 	private func _reset() {
@@ -370,6 +411,18 @@ extension SigningView {
 		_identifier = app.identifier ?? ""
 		_suggestedIdentifier = _identifier
 		_suggestIdentifier()
+		if let update { _reuse(InstalledApps.shared.recipe(for: update.id), for: update) }
+	}
+
+	/// The same name, tweaks and options as the installed app. With another bundle ID it would be a second app.
+	private func _reuse(_ recipe: InstalledApps.Recipe?, for installed: Installation) {
+		if let recipe {
+			_options = recipe.renewed
+			_name = recipe.options.appName ?? app.name ?? ""
+			_icon = recipe.icon.flatMap { UIImage(data: $0) }
+		}
+		_identifier = installed.id
+		_options.appIdentifier = _changed(_identifier, from: app.identifier)
 	}
 
 	/// The name from the signing options: another name for this app, a prefix and a suffix.
@@ -381,7 +434,7 @@ extension SigningView {
 
 	/// The identifier from the signing options, as long as nobody typed another one.
 	private func _suggestIdentifier() {
-		guard _identifier == _suggestedIdentifier, let original = app.identifier else { return }
+		guard update == nil, _identifier == _suggestedIdentifier, let original = app.identifier else { return }
 		if let replacement = _options.identifiers[original] {
 			_suggestedIdentifier = replacement
 		} else if _optionsManager.options.ppqProtection, _selectedCertificate?.ppQCheck == true {
@@ -439,7 +492,8 @@ extension SigningView {
 			_isLogsPresenting = false
 			UINotificationFeedbackGenerator().notificationOccurred(.success)
 
-			if _options.removeApp, !app.isSigned {
+			// Nobody asked for the copy an update was made from.
+			if _options.removeApp || update != nil, !app.isSigned {
 				Storage.shared.deleteApp(for: app)
 			}
 			if signAndInstall, let _signed {

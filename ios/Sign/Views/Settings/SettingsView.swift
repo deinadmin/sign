@@ -13,7 +13,7 @@ import NimbleViews
 /// Laid out like the Settings app: the certificate where the account would be, then groups of rows with colored icons.
 struct SettingsView: View {
 	@AppStorage("sign.selectedCert") private var _selected: Int = 0
-	@AppStorage("sign.installationMethod") private var _installationMethod: Int = 0
+	@ObservedObject private var _access = DeviceAccess.shared
 	@AppStorage("sign.userInterfaceStyle") private var _style: Int = UIUserInterfaceStyle.unspecified.rawValue
 	@ObservedObject private var _trust = CertificateTrust.shared
 	@ObservedObject private var _sync = SyncManager.shared
@@ -44,7 +44,7 @@ struct SettingsView: View {
 						.localized("Installation"),
 						symbol: "arrow.down.app.fill",
 						color: .blue,
-						value: _installationMethod == 1 ? .localized("idevice") : .localized("Server")
+						value: _access.isReady ? .localized("Without Asking") : ""
 					) { InstallationView() }
 					_link(
 						.localized("Sync"),

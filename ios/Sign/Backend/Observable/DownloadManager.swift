@@ -7,6 +7,7 @@
 
 import Foundation
 import AltSourceKit
+import SignSync
 import Combine
 import UIKit.UIImpactFeedbackGenerator
 import SwiftUI // For ByteCountFormatter
@@ -20,6 +21,10 @@ class Download: Identifiable, @unchecked Sendable, ObservableObject {
 	@Published var bytesDownloaded: Int64 = 0
 	@Published var totalBytes: Int64 = 0
 	@Published var unpackageProgress: Double = 0.0
+	/// The file is complete, and goes into the library now.
+	@Published var isLoaded = false
+
+	var isImporting: Bool { onlyArchiving || isLoaded || unpackageProgress > 0 }
 	
 	var overallProgress: Double {
 		onlyArchiving
@@ -50,15 +55,20 @@ class Download: Identifiable, @unchecked Sendable, ObservableObject {
 	let origin: URL?
 	/// The name in the store, if it comes from there.
 	let name: String?
+	let iconURL: URL?
+	/// Goes with the app, to find updates later.
+	var mark: AppMark?
     
     init(
 		id: String,
 		url: URL,
 		onlyArchiving: Bool = false,
 		origin: URL? = nil,
-		name: String? = nil
+		name: String? = nil,
+		iconURL: URL? = nil
 	) {
 		self.id = id
+		self.iconURL = iconURL
 		self.origin = origin
 		self.name = name
         self.url = url
@@ -71,10 +81,6 @@ class DownloadManager: NSObject, ObservableObject {
 	static let shared = DownloadManager()
 	
     @Published var downloads: [Download] = []
-	
-	var manualDownloads: [Download] {
-		downloads.filter { isManualDownload($0.id) }
-	}
 	
     private var _session: URLSession!
     
@@ -111,7 +117,7 @@ class DownloadManager: NSObject, ObservableObject {
             return existingDownload
         }
         print(id)
-		let download = Download(id: id, url: url, origin: origin, name: name)
+		let download = Download(id: id, url: url, origin: origin, name: name, iconURL: iconURL)
         
         let task = _session.downloadTask(with: url)
         download.task = task
@@ -131,13 +137,15 @@ class DownloadManager: NSObject, ObservableObject {
 	/// Downloads an app from the store. Without `version` it is the current one.
 	func startDownload(_ app: ASRepository.App, version: ASRepository.App.Version? = nil) {
 		guard let url = app.downloadURL(of: version) else { return }
-		_ = startDownload(
+		let mark = MainActor.assumeIsolated { SourcesViewModel.shared.mark(for: app, version: version) }
+		let download = startDownload(
 			from: url,
 			id: app.currentUniqueId,
 			origin: app.origin(of: version),
 			name: app.currentName,
 			iconURL: app.iconURL
 		)
+		download.mark = mark
 	}
 	
 	func startArchive(
@@ -164,6 +172,16 @@ class DownloadManager: NSObject, ObservableObject {
         }
     }
     
+    /// Asks first. An app that is already being imported cannot be stopped.
+    @MainActor
+    func askToCancel(_ download: Download) {
+        guard !download.isImporting else { return }
+        StopDownloadAlert.show(for: download.id, name: download.name ?? download.fileName) {
+            if !download.isImporting { self.cancelDownload(download) }
+        }
+    }
+    
+    /// Without a question. For buttons there is `askToCancel`.
     func cancelDownload(_ download: Download) {
         download.task?.cancel()
         
@@ -173,6 +191,7 @@ class DownloadManager: NSObject, ObservableObject {
     private func _remove(_ download: Download, success: Bool) {
         guard let index = getDownloadIndex(by: download.id) else { return }
         downloads.remove(at: index)
+        MainActor.assumeIsolated { StopDownloadAlert.close(for: download.id) }
         if #available(iOS 26.0, *) {
             DownloadActivities.shared.stop(download.id, success: success)
             BackgroundTaskManager.shared.stopTask(for: download.id, success: success)
@@ -189,10 +208,6 @@ class DownloadManager: NSObject, ObservableObject {
         }
     }
     
-	func isManualDownload(_ string: String) -> Bool {
-		return string.contains("SignManualDownload")
-	}
-	
 	func getDownload(by id: String) -> Download? {
 		return downloads.first(where: { $0.id == id })
 	}
@@ -256,6 +271,10 @@ extension DownloadManager: URLSessionDownloadDelegate {
 	
 	func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
 		guard let download = getDownloadTask(by: downloadTask) else { return }
+		DispatchQueue.main.async {
+			download.isLoaded = true
+			StopDownloadAlert.close(for: download.id)
+		}
 		
 		let downloadDir = DownloadsFolder.url
 		

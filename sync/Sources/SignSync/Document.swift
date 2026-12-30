@@ -72,6 +72,12 @@ struct Document: Codable {
     var entries: [String: Entry] = [:]
     /// The UDID of the iPhone this box belongs to, from the Mac. Apps cannot read their own.
     var udid: String?
+    /// The apps on this iPhone. Only the iPhone writes it, and only the Mac writes `sighting`, so nothing has to be merged.
+    var installed: [Installation]?
+    /// What the Mac found on it.
+    var sighting: Sighting?
+    /// Lets Sign on this iPhone install apps like a computer. From the Mac, and only for this iPhone.
+    var pairingFile: Data?
 
     init() {}
 

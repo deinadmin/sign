@@ -7,6 +7,7 @@
 
 import Foundation
 import AltSourceKit
+import SignSync
 
 // MARK: - Class
 /// The apps of all sources. They stay on the disk and are updated while the app is open.
@@ -39,10 +40,21 @@ final class SourcesViewModel: ObservableObject {
 		Task { await store.load(_all) }
 	}
 
+	/// Asks all servers now.
+	func refresh() async { await store.refresh(_all) }
+
+	/// What to remember about an app from the store.
+	func mark(for app: ASRepository.App, version: ASRepository.App.Version? = nil) -> AppMark {
+		let source = store.repositories.first { $0.value.apps.contains { $0.key == app.key && $0 == app } }?.key
+		return AppMark(id: app.id, name: app.currentName, version: version?.version ?? app.currentVersion, source: source?.sourceID)
+	}
+
 	/// iOS gives the app a moment in the background.
 	func updateInBackground() async {
 		await withTaskCancellationHandler {
 			await store.load(_all)
+			InstalledApps.shared.check()
+			InstalledApps.shared.announceUpdates()
 		} onCancel: {
 			Task { @MainActor in self.store.stop() }
 		}

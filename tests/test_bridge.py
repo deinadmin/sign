@@ -58,7 +58,11 @@ class Bridge(unittest.TestCase):
         self.assertEqual(self.ask("ipa.contents", path=ipa)["result"]["plugins"], ["PlugIns/Share.appex"])
         self.assertIn("error", self.ask("ipa.sign", path=ipa, options={}))
         self.assertIn("error", self.ask("ipa.sign", path=ipa, options={"signature": "magic"}))
-        done = self.ask("ipa.sign", path=ipa, options={"signature": "none", "remove_original": True})["result"]
+        self.assertEqual(self.ask("update.install", path=ipa, options={"signature": "none"}, identity="", udid="X")["error"],
+                         "This device is not in the profile.")
+        done = self.ask("ipa.sign", path=ipa, options={
+            "signature": "none", "remove_original": True, "mark": {"id": "com.demo.app", "slot": 49}})["result"]
+        self.assertEqual(done["mark"], {"id": "com.demo.app", "slot": 49})
         self.assertEqual((done["installable"], done["originalRemoved"]), (False, True))
         self.assertFalse(os.path.exists(ipa))
         self.assertTrue(os.path.exists(os.path.join(tmp, ".Trash", "Demo.ipa")))

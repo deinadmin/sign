@@ -33,6 +33,8 @@ struct ServerView: View {
 				}
 				Toggle(isOn: $_ipFix) { Label(.localized("Only use localhost address"), systemImage: "network").labelStyle(.tile(.green)) }
 					.disabled(_serverMethod != 1)
+			} header: {
+				Text(.localized("When iOS Has to Ask"))
 			}
 			
 			Section {

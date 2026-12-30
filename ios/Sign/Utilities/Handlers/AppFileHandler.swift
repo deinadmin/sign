@@ -142,6 +142,7 @@ final class AppFileHandler: NSObject, @unchecked Sendable {
 			throw ImportedFileHandlerError.payloadNotFound
 		}
 		
+		_download?.mark?.save(in: app)
 		let bundle = Bundle(url: appUrl)
 		
 		Storage.shared.addImported(

@@ -10,6 +10,8 @@ import subprocess
 import tempfile
 import threading
 
+from .paths import SignError
+
 
 class Device:
     def __init__(self, raw):
@@ -54,6 +56,33 @@ def fetch():
         if hw.get("reality", "physical") == "physical" and hw.get("platform") in ("iOS", "iPadOS") and hw.get("udid"):
             found.append(Device(raw))
     return sorted(found, key=lambda d: (not d.online, d.name.lower()))
+
+
+def apps(udid):
+    """The apps on a device, without those from Apple. Fails if it cannot be reached.
+
+    By default devicectl leaves out apps with a distribution certificate. They must not look deleted, so this asks for
+    all, and `developer` tells which ones devicectl knows are not from the App Store.
+    """
+    with tempfile.TemporaryDirectory(prefix="signcli-") as tmp:
+        out = os.path.join(tmp, "apps.json")
+        try:
+            r = subprocess.run(["xcrun", "devicectl", "device", "info", "apps", "--device", udid, "--include-all-apps", "--quiet",
+                                "--timeout", "30", "--json-output", out], capture_output=True, text=True, errors="replace", timeout=45)
+        except subprocess.TimeoutExpired:
+            raise SignError("The device did not answer.")
+        if r.returncode:
+            raise SignError(explain(r.stderr + r.stdout))
+        try:
+            with open(out) as f:
+                rows = json.load(f)["result"]["apps"]
+        except (OSError, ValueError, LookupError, TypeError):
+            raise SignError("The list of apps cannot be read.")
+    return [{"id": a["bundleIdentifier"], "name": a.get("name") or a["bundleIdentifier"],
+             "version": str(a.get("version") or a.get("bundleVersion") or ""),
+             "build": str(a.get("bundleVersion") or ""), "developer": bool(a.get("builtByDeveloper"))}
+            for a in rows if a.get("bundleIdentifier") and not a.get("appClip")
+            and not a.get("internalApp") and not a["bundleIdentifier"].startswith("com.apple.")]
 
 
 class Watcher:

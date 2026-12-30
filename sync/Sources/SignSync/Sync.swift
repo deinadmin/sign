@@ -41,6 +41,8 @@ public struct Journal: Codable, Sendable {
     var versions: [String: String] = [:]
     /// What the boxes say. Optional, so that files of older versions can still be read.
     var udids: [Mailbox.ID: String]?
+    /// What was last written about installed apps, as a fingerprint.
+    var apps: [Mailbox.ID: String]?
 
     public init() { device = UUID().uuidString }
 }
@@ -57,6 +59,11 @@ public struct Report: Sendable {
     public var seen: [Mailbox.ID: Date] = [:]
     /// The UDIDs in the boxes that were opened.
     public var udids: [Mailbox.ID: String] = [:]
+    /// What the other side wrote about installed apps, in the boxes that were opened.
+    public var installed: [Mailbox.ID: [Installation]] = [:]
+    public var sightings: [Mailbox.ID: Sighting] = [:]
+    /// The pairing files in the boxes that were opened. They must not be logged or kept without protection.
+    public var pairingFiles: [Mailbox.ID: Data] = [:]
 }
 
 public enum Deletions: Sendable { case ask, follow, keep }
@@ -65,15 +72,21 @@ public enum Sync {
     static let memory: Int64 = 90 * 24 * 60 * 60 * 1000
 
     /// Brings this device and all boxes to the same state. Usually this is one small request per box.
-    /// The Mac tells the iPhones their UDIDs with `udids`.
+    /// The Mac tells the iPhones their UDIDs with `udids`, and what it found on them with `sightings`.
+    /// The iPhone tells the Mac its apps with `installed`. A box keeps its pairing file until there is another one in `pairingFiles`.
     public static func run(
         _ journal: inout Journal, boxes: [Mailbox], role: Role, place: any Place,
-        deletions: Deletions = .ask, thorough: Bool = false, udids: [Mailbox.ID: String] = [:]
+        deletions: Deletions = .ask, thorough: Bool = false, udids: [Mailbox.ID: String] = [:],
+        installed: [Installation]? = nil, sightings: [Mailbox.ID: Sighting] = [:],
+        pairingFiles: [Mailbox.ID: Data] = [:]
     ) async throws -> Report {
         var report = Report()
         let name = await place.name
         if journal.place != name { (journal.place, journal.known, journal.fingerprint) = (name, [:], nil) }
-        var full = thorough || deletions != .ask || boxes.contains { udids[$0.id] != nil && udids[$0.id] != journal.udids?[$0.id] }
+        var full = thorough || deletions != .ask || !pairingFiles.isEmpty || boxes.contains { udids[$0.id] != nil && udids[$0.id] != journal.udids?[$0.id] }
+        var apps: [Mailbox.ID: String] = [:]
+        for box in boxes { apps[box.id] = installed?.contentDigest ?? sightings[box.id]?.contentDigest }
+        full = full || apps.contains { journal.apps?[$0] != $1 }
         for _ in 0..<6 {
             // 1. What is in the boxes?
             let fingerprint = await place.fingerprint()
@@ -108,8 +121,16 @@ public enum Sync {
             var versions: [String: String] = [:], isLate = false
             for content in contents {
                 merged.udid = udids[content.box.id] ?? content.document.udid
+                merged.installed = installed ?? content.document.installed
+                merged.sighting = sightings[content.box.id] ?? content.document.sighting
+                merged.pairingFile = pairingFiles[content.box.id] ?? content.document.pairingFile
                 report.udids[content.box.id] = merged.udid
-                if content.document.stamps == merged.stamps, content.document.udid == merged.udid, content.version != nil {
+                report.installed[content.box.id] = merged.installed
+                report.sightings[content.box.id] = merged.sighting
+                report.pairingFiles[content.box.id] = merged.pairingFile
+                if content.document.stamps == merged.stamps, content.document.udid == merged.udid, content.version != nil,
+                   content.document.installed == merged.installed, content.document.sighting == merged.sighting,
+                   content.document.pairingFile == merged.pairingFile {
                     versions[content.box.id] = content.version
                 } else if let version = try await content.box.put(merged, role, replacing: content.version) {
                     versions[content.box.id] = version
@@ -155,6 +176,7 @@ public enum Sync {
             }
             (journal.stamps, journal.known, journal.fingerprint, journal.versions) = (merged.stamps, known, fresh, versions)
             journal.udids = report.udids
+            journal.apps = apps
             return report
         }
         throw SyncError(.server, "Too many devices write at the same time.")

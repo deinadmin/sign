@@ -15,6 +15,10 @@ from .paths import SIGNED, SignError, tool
 CHOICES = {"appearance": ("", "Light", "Dark"), "liquid_glass": ("", "on", "off"),
            "signature": ("certificate", "adhoc", "none"),
            "inject_path": ("@rpath", "@executable_path"), "inject_folder": ("Frameworks", "")}
+# What Sign knows about an app it signed, to find updates later. AppMark in sync/Sources/SignSync/Installed.swift is the same.
+MARK = "SignMark"
+MARK_KEYS = {"id": str, "name": str, "version": str, "source": str, "team": str, "slot": int}
+MARK_SCHEME = "signapp-%02d"  # the iPhone app asks iOS whether an app with this URL scheme is installed
 ICON_SIZES = (("60x60@2x", 120), ("60x60@3x", 180), ("76x76@2x~ipad", 152), ("83.5x83.5@2x~ipad", 167))
 
 
@@ -42,6 +46,8 @@ class App:
         self.version = str(info.get("CFBundleShortVersionString") or info.get("CFBundleVersion") or "1.0")
         self.build = str(info.get("CFBundleVersion") or self.version)
         self.min_ios = str(info.get("MinimumOSVersion", ""))
+        mark = info.get(MARK)
+        self.mark = {k: v for k, v in mark.items() if type(v) is MARK_KEYS.get(k)} if isinstance(mark, dict) else None
         self.size = os.path.getsize(self.path)
         self.extensions = sorted({m.group(1) for n in names for m in
                                   [re.match(re.escape(root) + r"(?:PlugIns|Extensions)/([^/]+)\.appex/", n)] if m})
@@ -113,6 +119,7 @@ class Options:
         self.no_profile = False
         self.entitlements = None
         self.remove_original = False  # only the Mac app does this
+        self.mark = None              # what the Mac app knows about it, see MARK
 
 
 def unpack(path, dest):
@@ -247,6 +254,15 @@ def _strip(app):
             os.remove(os.path.join(folder, "embedded.mobileprovision"))
 
 
+def _mark(info, mark):
+    """Write what Sign knows about an app into its Info.plist, with the URL scheme that shows whether it is installed."""
+    info[MARK] = {k: v for k, v in mark.items() if type(v) is MARK_KEYS.get(k)}
+    types = [t for t in info.get("CFBundleURLTypes", []) if t.get("CFBundleURLName") != MARK]
+    if "slot" in info[MARK]:
+        types.append({"CFBundleURLName": MARK, "CFBundleTypeRole": "None", "CFBundleURLSchemes": [MARK_SCHEME % info[MARK]["slot"]]})
+    info["CFBundleURLTypes"] = types
+
+
 def modify(app, source, opt, tmp):
     """Apply all options to an unpacked app. Returns warnings."""
     icon = opt.icon
@@ -290,6 +306,8 @@ def modify(app, source, opt, tmp):
             d.pop("UIDesignRequiresCompatibility", None)
         elif opt.liquid_glass == "off":
             d["UIDesignRequiresCompatibility"] = True
+        if opt.mark:
+            _mark(d, opt.mark)
     _edit_plist(os.path.join(app, "Info.plist"), edit)
     if icon:
         _set_icon(app, icon)
@@ -326,6 +344,16 @@ def _entitlements(profile, bundle_id, custom=None):
     return dict(profile.entitlements, **{"application-identifier": app_id})
 
 
+def _embed(app, profile):
+    """Put the profile into the extensions as well, like Xcode does. zsign only adds it to the app itself. Without it,
+    iOS may not start extensions that need special permissions, such as a VPN."""
+    for folder in ("PlugIns", "Extensions"):
+        path = os.path.join(app, folder)
+        for name in sorted(os.listdir(path)) if os.path.isdir(path) else []:
+            if name.endswith(".appex") and os.path.isfile(os.path.join(path, name, "Info.plist")):
+                shutil.copyfile(profile, os.path.join(path, name, "embedded.mobileprovision"))
+
+
 def pack(app, output):
     """Make an IPA without signing it."""
     payload = os.path.dirname(app)
@@ -344,6 +372,8 @@ def sign(app, identity, bundle_id, output, tmp, entitlements=None, no_profile=Fa
         if identity:
             key, cert = identity.key.export_pem(keys)
             cmd += ["-k", key, "-c", cert, "-m", identity.profile.path] + (["-R"] if no_profile else [])
+            if not no_profile:
+                _embed(app, identity.profile.path)
         else:
             cmd.append("-a")
         ent = _entitlements(identity and identity.profile, bundle_id, entitlements)

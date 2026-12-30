@@ -11,9 +11,11 @@ struct RootView: View {
 	@ObservedObject private var _router = Router.shared
 
 	var body: some View {
-		_tabs.fullScreenCover(item: $_router.signing) { app in
-			SigningView(app: app.base, signAndInstall: app.signAndInstall)
+		_tabs.tabBarTint().fullScreenCover(item: $_router.signing) { app in
+			SigningView(app: app.base, signAndInstall: app.signAndInstall, update: app.update)
 		}
+		.fullScreenCover(item: $_router.updating) { BulkSigningView(updates: $0.items) }
+		.sheet(isPresented: $_router.isShowingDownloads) { RunningDownloadsView() }
 	}
 
 	@ViewBuilder
@@ -25,6 +27,7 @@ struct RootView: View {
 				ForEach(AppTab.main, id: \.self) { tab in
 					tab.page
 						.activityBar()
+						.ownTint()
 						.tabItem { Label(tab.title, systemImage: tab.symbol) }
 						.tag(tab)
 				}
@@ -72,6 +75,7 @@ private struct SidebarTabs: View {
 			ForEach(AppTab.main, id: \.self) { tab in
 				Tab(tab.title, systemImage: tab.symbol, value: Selection.page(tab)) {
 					tab.page.activityBar()
+						.ownTint()
 				}
 				.customizationID(tab.rawValue)
 				.customizationBehavior(.disabled, for: .sidebar, .tabBar)
@@ -81,6 +85,7 @@ private struct SidebarTabs: View {
 				ForEach(AppTab.inSettings, id: \.self) { tab in
 					Tab(tab.title, systemImage: tab.symbol, value: Selection.page(tab)) {
 						tab.page.activityBar()
+							.ownTint()
 					}
 					.customizationID(tab.rawValue)
 				}
@@ -96,6 +101,7 @@ private struct SidebarTabs: View {
 							SourceAppsView(object: [source], viewModel: .shared)
 						}
 						.activityBar()
+						.ownTint()
 					} label: {
 						_label(for: source)
 					}

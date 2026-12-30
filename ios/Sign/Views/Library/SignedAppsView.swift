@@ -11,6 +11,8 @@ import CoreData
 struct SignedAppsView: View {
 	@Binding var state: LibraryState
 	let namespace: Namespace.ID
+	/// Next to the list that is open, while the finger moves. That one has the buttons in the title bar.
+	var isPreview = false
 
 	@ObservedObject private var _trust = CertificateTrust.shared
 
@@ -35,10 +37,12 @@ struct SignedAppsView: View {
 			}
 		}
 		.toolbar {
-			SelectionToolbar(state: $state, isEmpty: _apps.isEmpty, title: .localized("Install")) {
-				state.bulkInstalling = BulkSelection(apps: _apps.filter { state.selected.contains($0.uuid ?? "") })
-			} delete: {
-				for app in _apps where state.selected.contains(app.uuid ?? "") { Storage.shared.deleteApp(for: app) }
+			if !isPreview {
+				SelectionToolbar(state: $state, isEmpty: _apps.isEmpty, title: .localized("Install")) {
+					state.bulkInstalling = BulkSelection(apps: _apps.filter { state.selected.contains($0.uuid ?? "") })
+				} delete: {
+					for app in _apps where state.selected.contains(app.uuid ?? "") { Storage.shared.deleteApp(for: app) }
+				}
 			}
 		}
 	}
@@ -74,11 +78,6 @@ extension SignedAppsView {
 				.accessibilityLabel(Text(verbatim: .localized("Install %@", arguments: app.name ?? "")))
 		}
 		.compatMatchedTransitionSource(id: app.uuid ?? "", ns: namespace)
-		.swipeActions {
-			if !state.editMode.isEditing {
-				Button(.localized("Delete"), systemImage: "trash") { state.sheets.deleting = AnyApp(base: app) }.tint(.red)
-			}
-		}
 		.actionMenu {
 			if !state.editMode.isEditing { _actions(for: app) }
 		}
@@ -110,6 +109,6 @@ extension SignedAppsView {
 		Button(.localized("Get Info"), systemImage: "info.circle") { state.sheets.info = AnyApp(base: app) }
 		Button(.localized("Frameworks & Dylibs"), systemImage: "cube") { state.sheets.dylibs = AnyApp(base: app) }
 		Divider()
-		DeleteButton(title: .localized("Delete…")) { state.sheets.deleting = AnyApp(base: app) }
+		DeleteButton { state.sheets.deleting = AnyApp(base: app) }
 	}
 }

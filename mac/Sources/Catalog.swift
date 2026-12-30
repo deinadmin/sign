@@ -64,6 +64,8 @@ struct Transfer: Identifiable {
 nonisolated private struct Saved: Codable {
     let origin: URL
     let size: Int
+    /// What a signed app says about where it comes from. Missing in lists of older versions.
+    var mark: AppMark?
 }
 
 /// The store: sources, their apps, and downloads.
@@ -85,6 +87,8 @@ final class Catalog {
     private(set) var transfers: [Transfer] = []
     /// The downloaded files, by `ASRepository.App.origin`.
     private(set) var files: [URL: URL] = [:]
+    /// Downloads that something waits for. They do not open.
+    @ObservationIgnored private var expected: Set<URL> = []
     /// The icon of the app whose page is open. It colors the window.
     var glow: (id: String, image: NSImage)?
 
@@ -148,6 +152,11 @@ final class Catalog {
 
     /// Asks all servers now. The apps on the screen stay until there is something new.
     func refresh() async { await store.refresh(sources.map(\.url)) }
+
+    var repositories: [(url: URL, repository: ASRepository)] {
+        _ = revision  // `shown` is not observed
+        return shown.map { ($0.source.url, $0.repository) }
+    }
 
     func news(of id: Source.ID?) -> [ASRepository.News] {
         _ = revision  // `store` is not observed
@@ -271,9 +280,16 @@ final class Catalog {
         return saved.filter { Self.size(folder.appending(path: $0.key)) == $0.value.size }
     }
 
-    private func remember(_ target: URL, _ origin: URL?) {
+    /// Where a file in the downloads folder comes from.
+    func mark(of path: String) -> AppMark? {
+        let file = URL(filePath: path)
+        guard file.deletingLastPathComponent().path == URL(filePath: folder.path).path else { return nil }
+        return savedDownloads()[file.lastPathComponent]?.mark
+    }
+
+    private func remember(_ target: URL, _ origin: URL?, _ mark: AppMark) {
         var saved = savedDownloads()
-        saved[target.lastPathComponent] = origin.flatMap { origin in Self.size(target).map { Saved(origin: origin, size: $0) } }
+        saved[target.lastPathComponent] = origin.flatMap { origin in Self.size(target).map { Saved(origin: origin, size: $0, mark: mark) } }
         do { try JSONEncoder().encode(saved).write(to: list, options: .atomic) } catch { onError(error.localizedDescription) }
         findDownloads()
     }
@@ -282,10 +298,25 @@ final class Catalog {
         (try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? Int
     }
 
+    /// The file of an app, downloaded if it is not there yet. Nil if that did not work.
+    func fetch(_ app: ASRepository.App) async -> URL? {
+        guard let url = app.downloadURL(of: nil), let origin = app.origin(of: nil) else { return nil }
+        findDownloads()
+        if files[origin] == nil {
+            expected.insert(url)
+            download(app)
+            while downloads[url] != nil { try? await Task.sleep(for: .milliseconds(200)) }
+            expected.remove(url)
+        }
+        return files[origin]
+    }
+
     /// Downloads into the library. `onDownload` gets the file.
     func download(_ app: ASRepository.App, version: ASRepository.App.Version? = nil) {
         guard let url = app.downloadURL(of: version), downloads[url] == nil else { return }
         let origin = app.origin(of: version)
+        let source = offers.first { $0.app.key == app.key && $0.app == app }?.source.url
+        let mark = AppMark(id: app.id, name: app.currentName, version: version?.version ?? app.currentVersion, source: source?.sourceID)
         let name = "\(app.currentName) \(version?.version ?? app.currentVersion ?? "")".trimmed
             .replacing(/[\/:\x00-\x1f]/, with: "-").drop { $0 == "." }.prefix(100)
         let folder = folder
@@ -302,8 +333,8 @@ final class Catalog {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             _ = try await transfer(url, size: size, to: target)
             stopped(url)
-            remember(target, origin)
-            onDownload(target)
+            remember(target, origin, mark)
+            if !expected.contains(url) { onDownload(target) }
         }
     }
 

@@ -11,7 +11,7 @@ import NimbleViews
 import UIKit
 
 struct DownloaderView: View {
-    @StateObject private var downloadManager = IPADownloadManager()
+    @ObservedObject private var downloadManager = IPADownloadManager.shared
     @StateObject private var libraryManager = DownloadManager.shared
     
     @State private var webViewURL: URL?
@@ -89,6 +89,7 @@ struct DownloaderView: View {
                     Button(.localized("Add Download"), systemImage: "plus") { _addDownload() }
                 }
             }
+            .onAppear { downloadManager.loadDownloadedIPAs() }
             .onChange(of: libraryManager.downloads.count) { _ in
                 downloadManager.loadDownloadedIPAs()
             }
@@ -207,7 +208,7 @@ private extension DownloaderView {
     
     func deleteItem(_ item: DownloadItem) {
         if !item.isFinished {
-            downloadManager.cancelDownload(item)
+            downloadManager.askToCancel(item)
             return
         }
         

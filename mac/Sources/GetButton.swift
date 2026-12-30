@@ -21,6 +21,7 @@ struct GetButton: View {
     var isProminent = true
     /// It stays when the download ends, while the ring turns into the button again.
     @State private var progress = 0.0
+    @State private var isAskingToStop = false
 
     private var url: URL? { app.downloadURL(of: version) }
     /// Like other glass buttons in the content and in the toolbar.
@@ -58,7 +59,13 @@ struct GetButton: View {
         .accessibilityValue(current.map { $0.formatted(.percent.precision(.fractionLength(0))) } ?? "")
         .animation(.spring(response: 0.45, dampingFraction: 0.78), value: isLoading)
         .animation(.spring(response: 0.45, dampingFraction: 0.78), value: title)
-        .onChange(of: isLoading) { if isLoading { progress = current ?? 0 } }
+        .onChange(of: isLoading) { if isLoading { progress = current ?? 0 } else { isAskingToStop = false } }
+        .alert("Stop Download?", isPresented: $isAskingToStop) {
+            Button("Stop", role: .destructive) { if let url { catalog.cancel(url) } }
+            Button("Keep Downloading", role: .cancel) {}
+        } message: {
+            Text("“\(app.currentName)” has to be downloaded from the beginning after that.")
+        }
         .onChange(of: current, initial: true) { if let current { withAnimation(.smooth) { progress = current } } }
     }
 
@@ -72,7 +79,7 @@ struct GetButton: View {
 
     private func tapped(_ isLoading: Bool, _ file: URL?) {
         if isLoading {
-            if let url { catalog.cancel(url) }
+            isAskingToStop = true
         } else if let file {
             catalog.findDownloads()
             if case .done = catalog.download(of: app, version) { store.openIPA(file) }
@@ -80,6 +87,49 @@ struct GetButton: View {
             // Not right in the action of the button: changes made there do not animate, and it would jump to the circle.
             Task { catalog.download(app, version: version) }
         }
+    }
+}
+
+/// Deletes the downloaded file of an app. Only there while the app is ready to be signed.
+struct DeleteDownloadButton: View {
+    let catalog: Catalog
+    let app: ASRepository.App
+    /// Asks before `Store.deleteDownload`.
+    let delete: (Downloaded) -> Void
+
+    struct Downloaded { let name: String, file: URL }
+
+    var body: some View {
+        if case .done(let file) = catalog.download(of: app, nil) {
+            Button("Move to Trash", systemImage: "trash", role: .destructive) { delete(Downloaded(name: app.currentName, file: file)) }
+        }
+    }
+}
+
+/// The main button of the page. Next to it are more actions, once the app is ready to be signed.
+struct GetActions: View {
+    let catalog: Catalog
+    let app: ASRepository.App
+    let delete: (DeleteDownloadButton.Downloaded) -> Void
+
+    var body: some View {
+        let isDone = if case .done = catalog.download(of: app, nil) { true } else { false }
+        HStack(spacing: 8) {
+            GetButton(catalog: catalog, app: app, place: .page)
+            if isDone {
+                Menu { DeleteDownloadButton(catalog: catalog, app: app, delete: delete) } label: {
+                    Image(systemName: "ellipsis").fontWeight(.medium).frame(width: 28, height: 28).contentShape(.circle)
+                }
+                .menuStyle(.button)
+                .buttonStyle(.plain)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .glassEffect(.regular.interactive(), in: .circle)
+                .accessibilityLabel("More")
+                .transition(.scale(scale: 0.5).combined(with: .opacity))
+            }
+        }
+        .animation(.spring(response: 0.45, dampingFraction: 0.78), value: isDone)
     }
 }
 

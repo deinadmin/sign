@@ -188,23 +188,34 @@ extension ASRepository {
             public var iPhone: [URL]?
             public var iPad: [URL]?
 
+            /// The address, or an object with the address and the size.
+            private struct Item: Decodable {
+                let url: URL?
+
+                init(from decoder: any Decoder) throws {
+                    if let text = try? decoder.singleValueContainer().decode(String.self) {
+                        url = URL(string: text)
+                    } else {
+                        let container = try? decoder.container(keyedBy: CodingKeys.self)
+                        url = (try? container?.decode(URL.self, forKey: .imageURL)) ?? (try? container?.decode(URL.self, forKey: .url))
+                    }
+                }
+            }
+
+            /// Either a list for the iPhone, or an object with lists for iPhone and iPad.
             public init(from decoder: any Decoder) throws {
-                // theres a bunch of ways this shit can be formatted
-                // 1. an array of urls (strings)
-                // 2. an array of dictionaries that contain url, width, height.
-                // 3. a mix of 1 and 2, having urls or dictionaries
-                // 4. a dictionary with properties for iphone and ipad, which are arrays of above types
-
-                #warning("implement screenshots decoding")
-
-                self.iPad = []
-                self.iPhone = []
+                if let items = try? decoder.singleValueContainer().decode([Item].self) {
+                    self.iPhone = items.compactMap(\.url)
+                } else if let container = try? decoder.container(keyedBy: CodingKeys.self) {
+                    self.iPhone = (try? container.decode([Item].self, forKey: .iPhone))?.compactMap(\.url)
+                    self.iPad = (try? container.decode([Item].self, forKey: .iPad))?.compactMap(\.url)
+                }
             }
 
             public enum CodingKeys: String, CodingKey {
                 case iPhone = "iphone"
                 case iPad = "ipad"
-                case url
+                case url, imageURL
             }
         }
 
@@ -376,6 +387,12 @@ extension ASRepository {
             currentAppVersion?.date ?? versionDate
         }
         
+        /// The pictures for this kind of device, or those for the other one if there are none.
+        public func currentScreenshots(pad: Bool) -> [URL] {
+            let lists = [screenshots?.iPhone, screenshots?.iPad].map { $0 ?? [] }
+            return [pad ? lists[1] : lists[0], screenshotURLs ?? [], pad ? lists[0] : lists[1]].first { !$0.isEmpty } ?? []
+        }
+
         public var currentDescription: String? {
             subtitle ?? localizedDescription
         }

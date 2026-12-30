@@ -10,7 +10,6 @@ import UIKit.UIImage
 import Zsign
 import NimbleJSON
 import AltSourceKit
-import IDeviceSwift
 
 enum FR {
 	static func handlePackageFile(
@@ -143,17 +142,6 @@ enum FR {
 			print("Error creating temporary files for password check: \(error)")
 			return false
 		}
-	}
-	
-	static func movePairing(_ url: URL) {
-		let fileManager = FileManager.default
-		let dest = URL.documentsDirectory.appendingPathComponent("pairingFile.plist")
-
-		try? fileManager.removeFileIfNeeded(at: dest)
-		
-		try? fileManager.copyItem(at: url, to: dest)
-		
-		HeartbeatManager.shared.start(true)
 	}
 	
 	#if SERVER

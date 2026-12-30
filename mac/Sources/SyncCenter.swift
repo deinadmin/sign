@@ -18,6 +18,12 @@ final class SyncCenter {
         var seen: Date?
         /// The ID in the list of Xcode. The iPhone cannot read it, so it gets it from here.
         var udid: String?
+        /// The apps on it, from the iPhone.
+        var installed: [Installation]?
+        /// What this Mac last told it about its apps.
+        var sighting: Sighting?
+        /// When it got the file that lets it install apps by itself.
+        var access: Date?
 
         /// The same device in the list of Xcode.
         func device(in devices: [Device]) -> Device? {
@@ -48,6 +54,10 @@ final class SyncCenter {
     private(set) var problem: String?
     /// A paired iPhone deleted this many things that are still here.
     private(set) var question: Int?
+    /// iPhones that get a pairing file right now.
+    private(set) var preparing: Set<Mailbox.ID> = []
+    /// Why that did not work.
+    private(set) var accessProblems: [Mailbox.ID: String] = [:]
     /// An iPhone that wants to pair.
     private(set) var guest: PairingGuest?
     /// The iPhone that was paired last, while the sheet is open.
@@ -62,11 +72,23 @@ final class SyncCenter {
     /// Something arrived from an iPhone.
     @ObservationIgnored var onChange: () -> Void = {}
 
-    @ObservationIgnored var devices: [Device] = [] { didSet { if devices != oldValue, identify() { syncSoon() } } }
+    /// What this Mac found on an iPhone.
+    @ObservationIgnored var look: (Phone) -> Sighting? = { _ in nil }
+
+    @ObservationIgnored var devices: [Device] = [] {
+        didSet {
+            guard devices != oldValue else { return }
+            if identify() { syncSoon() }
+            giveAccess()
+        }
+    }
     private var saved = Saved()
     private let bridge: Bridge
     private let place: MacPlace
     @ObservationIgnored private var secret: Data?
+    /// Only until the next sync.
+    @ObservationIgnored private var pairingFiles: [Mailbox.ID: Data] = [:]
+    @ObservationIgnored private var isPreparing = false
     @ObservationIgnored private var connecting: Task<Void, Never>?
     @ObservationIgnored private var choice: CheckedContinuation<Account, Error>?
     @ObservationIgnored private var timer: Task<Void, Never>?
@@ -210,6 +232,40 @@ final class SyncCenter {
         }
     }
 
+    // MARK: Installing without asking
+
+    /// Paired iPhones that are connected with a cable get a pairing file. Each needs it only once. After a problem this
+    /// waits until the cable was unplugged, or until the user tries `again`.
+    func giveAccess(again id: Mailbox.ID? = nil) {
+        if let id {
+            accessProblems[id] = nil
+            if let index = saved.phones.firstIndex(where: { $0.id == id }) { saved.phones[index].access = nil }
+        }
+        let waiting = phones.filter { $0.access == nil && $0.udid != nil && pairingFiles[$0.id] == nil }
+        guard isStarted, !isPreparing, !waiting.isEmpty else { return }
+        isPreparing = true
+        Task {
+            defer { isPreparing = false }
+            let attached = await CablePairing.attached()
+            for phone in waiting {
+                guard let udid = phone.udid else { continue }
+                guard attached.contains(udid) else {
+                    if id == phone.id { accessProblems[phone.id] = "Connect the device with a cable." } else { accessProblems[phone.id] = nil }
+                    continue
+                }
+                guard accessProblems[phone.id] == nil else { continue }
+                preparing.insert(phone.id)
+                defer { preparing.remove(phone.id) }
+                let os = devices.first { $0.id == udid }?.os ?? ""
+                do {
+                    let file = try await CablePairing.make(for: udid, isOld: !os.isEmpty && os.compare("17.4", options: .numeric) == .orderedAscending)
+                    pairingFiles[phone.id] = file
+                    sync()
+                } catch { accessProblems[phone.id] = error.localizedDescription }
+            }
+        }
+    }
+
     // MARK: Pairing
 
     /// An iPhone answered to the code. `link` tells whether it knows the key in it.
@@ -255,6 +311,22 @@ final class SyncCenter {
         return isNew
     }
 
+    /// An iPhone only hears of its apps if something is different than the last time.
+    @discardableResult private func updateSightings() -> Bool {
+        var isNew = false
+        for index in saved.phones.indices {
+            guard let next = look(saved.phones[index]) else { continue }
+            if let last = saved.phones[index].sighting, !last.isOutdated(by: next, listed: saved.phones[index].installed ?? []) { continue }
+            saved.phones[index].sighting = next
+            isNew = true
+        }
+        if isNew { save() }
+        return isNew
+    }
+
+    /// This Mac looked at a device.
+    func devicesChanged() { if updateSightings() { syncSoon() } }
+
     func decline() {
         guard let guest else { return }
         withAnimation(.smooth) { self.guest = nil }
@@ -279,6 +351,7 @@ final class SyncCenter {
     }
 
     private func forget(_ ids: [Mailbox.ID]) {
+        for id in ids { (pairingFiles[id], accessProblems[id]) = (nil, nil) }
         saved.phones.removeAll { ids.contains($0.id) }
         save()
     }
@@ -306,16 +379,37 @@ final class SyncCenter {
         guard !isSyncing else { return isAskedAgain = true }
         isSyncing = true
         timer?.cancel()
+        updateSightings()
+        giveAccess()
+        let files = pairingFiles
         Task {
             do {
                 var journal = saved.journal
                 let report = try await Sync.run(
                     &journal, boxes: try await mailboxes(phones), role: .mac, place: place, deletions: deletions, thorough: thorough,
-                    udids: Dictionary(uniqueKeysWithValues: phones.compactMap { phone in phone.udid.map { (phone.id, $0) } }))
+                    udids: Dictionary(uniqueKeysWithValues: phones.compactMap { phone in phone.udid.map { (phone.id, $0) } }),
+                    sightings: Dictionary(uniqueKeysWithValues: phones.compactMap { phone in phone.sighting.map { (phone.id, $0) } }),
+                    pairingFiles: files)
                 saved.journal = journal
+                for index in saved.phones.indices {
+                    let id = saved.phones[index].id
+                    if let file = files[id], report.pairingFiles[id] == file {
+                        saved.phones[index].access = .now
+                        if pairingFiles[id] == file { pairingFiles[id] = nil }
+                    } else if report.udids[id] != nil, report.pairingFiles[id] == nil {
+                        saved.phones[index].access = nil  // an older version of the iPhone app left it out
+                    }
+                }
                 saved.synced = .now
                 for (id, date) in report.seen {
                     if let index = saved.phones.firstIndex(where: { $0.id == id }) { saved.phones[index].seen = date }
+                }
+                for (id, apps) in report.installed {
+                    if let index = saved.phones.firstIndex(where: { $0.id == id }), saved.phones[index].installed != apps {
+                        withAnimation(.smooth) { saved.phones[index].installed = apps }
+                        // It may list an app that is not there.
+                        if updateSightings() { isAskedAgain = true }
+                    }
                 }
                 forget(report.closed)
                 problem = report.problems.first

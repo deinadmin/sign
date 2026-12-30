@@ -230,6 +230,7 @@ extension SourceAppsTableRepresentableView { @MainActor class Coordinator: NSObj
                         UIPasteboard.general.string = entry.app.downloadURL(of: version)?.absoluteString
                     }
                 }
+                Section { DeleteDownloadButton(app: entry.app) }
             }
     }
     
@@ -308,7 +309,11 @@ extension SourceAppsTableRepresentableView { @MainActor class Coordinator: NSObj
                 }, image: UIImage(systemName: "arrow.down"))
             )
             
-            return UIMenu(children: [downloadsMenu, versionsMenu])
+            guard StoreLibrary.shared.downloaded(entry.app) != nil else { return UIMenu(children: [downloadsMenu, versionsMenu]) }
+            let delete = UIAction(title: .localized("Delete"), image: UIImage(systemName: "trash"), attributes: .destructive) { _ in
+                StoreLibrary.shared.askToDelete(entry.app)
+            }
+            return UIMenu(children: [downloadsMenu, versionsMenu, UIMenu(options: .displayInline, children: [delete])])
         }
     }
     

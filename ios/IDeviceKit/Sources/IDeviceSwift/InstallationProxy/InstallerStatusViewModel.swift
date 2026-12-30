@@ -25,7 +25,10 @@ public class InstallerStatusViewModel: ObservableObject {
 	@Published public var packageProgress: Double = 0.0
 	@Published public var installProgress: Double = 0.0
 	
+	/// Sign installs the app itself, instead of iOS after a question.
 	public var isIDevice: Bool
+	/// Why Sign could not do that.
+	@Published public var note: String?
 	
 	public var overallProgress: Double {
 		if isIDevice {

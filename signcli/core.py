@@ -100,13 +100,19 @@ def import_ipa(path):
     return target
 
 
+def companion_source():
+    """Path of the iPhone app that comes with Sign, without a signature. None if this copy has none."""
+    return next((p for p in (os.path.join(BASE, "Sign.ipa"), os.path.join(BASE, "ios", "build", "Sign.ipa")) if os.path.isfile(p)), None)
+
+
 def companion(identity):
     """Path of the iPhone app that comes with Sign, signed with `identity`. Kept until one of them changes."""
-    source = next((p for p in (os.path.join(BASE, "Sign.ipa"), os.path.join(BASE, "ios", "build", "Sign.ipa")) if os.path.isfile(p)), None)
+    source = companion_source()
     if not source:
         raise SignError("This copy of Sign does not include the iPhone app. Build it with `make ios`.")
     with open(source, "rb") as f:
-        name = hashlib.sha256(f.read() + (identity.key.digest + identity.profile.digest).encode()).hexdigest()[:24] + ".ipa"
+        # The number changes whenever `ipa.sign` does something new.
+        name = hashlib.sha256(f.read() + (identity.key.digest + identity.profile.digest + "2").encode()).hexdigest()[:24] + ".ipa"
     folder = os.path.join(SUPPORT, "companion")
     output = os.path.join(folder, name)
     if not os.path.isfile(output):

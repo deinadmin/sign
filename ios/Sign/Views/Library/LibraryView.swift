@@ -7,14 +7,15 @@ import SwiftUI
 import CoreData
 import NimbleViews
 
-/// The two kinds of apps in the library.
+/// The kinds of apps in the library.
 enum Shelf: String, CaseIterable {
-	case downloaded, signed
+	case downloaded, signed, installed
 
 	var title: String {
 		switch self {
 		case .downloaded: .localized("Imported")
 		case .signed: .localized("Signed")
+		case .installed: .localized("Installed")
 		}
 	}
 }
@@ -43,13 +44,17 @@ struct BulkSelection: Identifiable {
 }
 
 // MARK: - View
-/// All apps on this device: the ones that wait to be signed, and the ones that are ready to install.
+/// All apps on this device: the ones that wait to be signed, that are ready to install, and that are installed.
 struct LibraryView: View {
 	@Environment(\.horizontalSizeClass) private var _horizontalSizeClass
 	@ObservedObject private var _router = Router.shared
+	@ObservedObject private var _installed = InstalledApps.shared
 
 	@State private var _state = LibraryState()
+	@State private var _swipe = PageSwipe()
 	@Namespace private var _namespace
+	/// The same apps are also in the previews, but nothing opens from there.
+	@Namespace private var _previews
 
 	// MARK: Fetch
 	@FetchRequest(entity: Imported.entity(), sortDescriptors: [], animation: .snappy)
@@ -59,23 +64,25 @@ struct LibraryView: View {
 	private var _signed: FetchedResults<Signed>
 
 	/// Before the first app there is nothing to switch, only the ways to add one.
-	private var _isEmpty: Bool { _downloaded.isEmpty && _signed.isEmpty }
+	private var _isEmpty: Bool { _downloaded.isEmpty && _signed.isEmpty && _installed.rows.isEmpty }
 	private var _shelf: Shelf { _isEmpty ? .downloaded : _router.shelf }
 
 	// MARK: Body
 	var body: some View {
 		NavigationStack {
 			// The lists change at once, and `PageSlide` moves what is in them. If they moved themselves, the title of the page would disappear.
-			ZStack {
-				switch _shelf {
-				case .downloaded:
-					DownloadedAppsView(state: $_state, namespace: _namespace, isLibraryEmpty: _isEmpty).transition(.identity)
-				case .signed:
-					SignedAppsView(state: $_state, namespace: _namespace).transition(.identity)
+			ZStack { _page(_shelf, state: $_state) }
+			.frame(maxWidth: .infinity, maxHeight: .infinity)
+			.background {
+				PageSlide(
+					page: _index,
+					count: Shelf.allCases.count,
+					isSwipeable: !_isEmpty && !_state.editMode.isEditing && _hasResults,
+					swipe: _swipe
+				) { page in
+					_page(Shelf.allCases[page], state: .constant(_state), isPreview: true)
 				}
 			}
-			.frame(maxWidth: .infinity, maxHeight: .infinity)
-			.background { PageSlide(page: Shelf.allCases.firstIndex(of: _shelf) ?? 0) }
 			// As in the store: only the cards of the iPad need a darker page.
 			.background(Color(uiColor: _horizontalSizeClass.showsAppGrid ? .systemGroupedBackground : .systemBackground))
 			.topBar {
@@ -100,8 +107,40 @@ struct LibraryView: View {
 		}
 		// What was added shows up with the downloaded apps.
 		.onChange(of: _downloaded.count) { [count = _downloaded.count] new in
-			if new > count, !_state.editMode.isEditing { _router.shelf = .downloaded }
+			if new > count, !_state.editMode.isEditing, !_installed.isUpdatingSeveral { _router.shelf = .downloaded }
 		}
+	}
+
+	@ViewBuilder
+	private func _page(_ shelf: Shelf, state: Binding<LibraryState>, isPreview: Bool = false) -> some View {
+		switch shelf {
+		case .downloaded:
+			DownloadedAppsView(state: state, namespace: isPreview ? _previews : _namespace, isPreview: isPreview, isLibraryEmpty: _isEmpty)
+				.transition(.identity)
+		case .signed:
+			SignedAppsView(state: state, namespace: isPreview ? _previews : _namespace, isPreview: isPreview).transition(.identity)
+		case .installed:
+			InstalledAppsView(state: state, namespace: isPreview ? _previews : _namespace, isPreview: isPreview).transition(.identity)
+		}
+	}
+
+	private var _index: Binding<Int> {
+		Binding {
+			Shelf.allCases.firstIndex(of: _shelf) ?? 0
+		} set: {
+			_router.shelf = Shelf.allCases[$0]
+		}
+	}
+
+	/// The hint that nothing was found lies above the list, and cannot be swiped away with it.
+	private var _hasResults: Bool {
+		guard !_state.searchText.isEmpty else { return true }
+		let names: [String] = switch _shelf {
+		case .downloaded: _downloaded.map { $0.name ?? "" }
+		case .signed: _signed.map { $0.name ?? "" }
+		case .installed: _installed.rows.map(\.app.name)
+		}
+		return names.isEmpty || names.contains { $0.localizedCaseInsensitiveContains(_state.searchText) }
 	}
 
 	private func _stopSelecting() {
@@ -111,11 +150,9 @@ struct LibraryView: View {
 	private var _switch: some View {
 		SegmentedSwitch(
 			title: .localized("Library"),
-			options: [
-				.init(value: Shelf.downloaded, title: _title(.downloaded, count: _downloaded.count)),
-				.init(value: Shelf.signed, title: _title(.signed, count: _signed.count))
-			],
-			selection: $_router.shelf
+			options: Shelf.allCases.map { .init(value: $0, title: $0.title) },
+			selection: $_router.shelf,
+			swipe: _swipe
 		)
 		.disabled(_state.editMode.isEditing)
 		.barCapsule()
@@ -123,10 +160,6 @@ struct LibraryView: View {
 		.padding(.horizontal, 16)
 		// The title bar and the search field above already have the same space at their bottom.
 		.padding(.bottom, 10)
-	}
-
-	private func _title(_ shelf: Shelf, count: Int) -> String {
-		count > 0 ? "\(shelf.title) (\(count.formatted()))" : shelf.title
 	}
 
 	private var _addMenu: some View {
@@ -152,12 +185,18 @@ private struct _Search: ViewModifier {
 
 // MARK: - Selection
 
-/// The title bar of both lists: select apps, then do something with all of them.
+/// The title bar of the lists: select apps, then do something with all of them.
 struct SelectionToolbar: ToolbarContent {
 	@Binding var state: LibraryState
 	let isEmpty: Bool
-	/// What the main button does, "Sign" or "Install".
+	/// What the main button does, "Sign", "Install" or "Update".
 	let title: String
+	/// False if it can do nothing with the selected apps.
+	var canAct = true
+	/// What to know before deleting.
+	var deleteNote: String?
+	/// Asked before the question whether to delete. Says itself why it is not possible.
+	var canDelete: () -> Bool = { true }
 	let action: () -> Void
 	let delete: () -> Void
 
@@ -166,7 +205,7 @@ struct SelectionToolbar: ToolbarContent {
 	var body: some ToolbarContent {
 		if state.editMode.isEditing {
 			BarItem(placement: .topBarLeading) {
-				DeleteButton { _isDeleting = true }
+				DeleteButton { if canDelete() { _isDeleting = true } }
 					.disabled(state.selected.isEmpty)
 					.confirmationDialog(
 						String.localized("Delete %lld apps?", arguments: state.selected.count),
@@ -177,13 +216,15 @@ struct SelectionToolbar: ToolbarContent {
 							delete()
 							_stop()
 						}
+					} message: {
+						if let deleteNote { Text(verbatim: deleteNote) }
 					}
 			}
 			BarItem(placement: .topBarTrailing) {
 				Button(title, action: action)
 					.fontWeight(.semibold)
 					.prominent()
-					.disabled(state.selected.isEmpty)
+					.disabled(state.selected.isEmpty || !canAct)
 			}
 			// Without it, the system can put the main button on one glass surface with "Done" while it is disabled.
 			if #available(iOS 26.0, *) {

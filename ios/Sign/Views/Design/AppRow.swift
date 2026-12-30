@@ -80,12 +80,13 @@ extension Optional where Wrapped == UserInterfaceSizeClass {
 /// The apps of the library: a list on the iPhone, two columns on the iPad.
 struct AppCollection<App: NSManagedObject & AppInfoPresentable, Notice: View, Row: View>: View {
 	@Environment(\.horizontalSizeClass) private var horizontalSizeClass
-	@Environment(\.accent) private var accent
 
 	let apps: [App]
 	@Binding var state: LibraryState
 	/// Above the apps, if there is something to say.
 	let notice: Notice?
+	/// At the very top: apps that are on their way.
+	var running: [RunningActivity] = []
 	@ViewBuilder let row: (App) -> Row
 
 	var body: some View {
@@ -93,7 +94,7 @@ struct AppCollection<App: NSManagedObject & AppInfoPresentable, Notice: View, Ro
 			if horizontalSizeClass.showsAppGrid { _grid } else { _list }
 		}
 		.overlay {
-			if apps.isEmpty, !state.searchText.isEmpty {
+			if apps.isEmpty, running.isEmpty, !state.searchText.isEmpty {
 				EmptyState(title: .localized("No Results"), symbol: "magnifyingglass", text: state.searchText)
 			}
 		}
@@ -104,6 +105,11 @@ struct AppCollection<App: NSManagedObject & AppInfoPresentable, Notice: View, Ro
 
 	private var _list: some View {
 		List(selection: $state.selected) {
+			if !running.isEmpty {
+				Section { ForEach(running) { ActivityRow(activity: $0).padding(.vertical, 4) } }
+					.listRowInsets(_insets)
+					.listSectionSeparator(.hidden, edges: .top)
+			}
 			if let notice {
 				Section { notice.padding(.vertical, 4) }
 					.listRowInsets(_insets)
@@ -123,14 +129,25 @@ struct AppCollection<App: NSManagedObject & AppInfoPresentable, Notice: View, Ro
 		.environment(\.editMode, $state.editMode)
 	}
 
+	private var _columns: [GridItem] {
+		Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top), count: 2)
+	}
+
 	private var _grid: some View {
 		ScrollView {
 			VStack(spacing: 12) {
+				if !running.isEmpty {
+					LazyVGrid(columns: _columns, spacing: 12) {
+						ForEach(running) { ActivityRow(activity: $0).surface() }
+					}
+				}
 				if let notice { notice.surface() }
-				LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top), count: 2), spacing: 12) {
+				LazyVGrid(columns: _columns, spacing: 12) {
 					ForEach(apps, id: \.objectID) { app in
 						row(app).overlay {
-							if state.editMode.isEditing { _selection(of: app) }
+							if state.editMode.isEditing {
+								SelectionCover(id: app.uuid ?? "", name: app.name ?? .localized("Unknown"), selected: $state.selected)
+							}
 						}
 					}
 				}
@@ -142,13 +159,19 @@ struct AppCollection<App: NSManagedObject & AppInfoPresentable, Notice: View, Ro
 		}
 		.environment(\.isAppGrid, true)
 	}
+}
 
-	/// Covers the whole card, so that a tap anywhere selects it.
-	private func _selection(of app: App) -> some View {
-		let id = app.uuid ?? ""
-		let isSelected = state.selected.contains(id)
-		return Button {
-			if isSelected { state.selected.remove(id) } else { state.selected.insert(id) }
+/// Covers the whole card in a grid, so that a tap anywhere selects it.
+struct SelectionCover: View {
+	@Environment(\.accent) private var accent
+	let id: String
+	let name: String
+	@Binding var selected: Set<String>
+
+	var body: some View {
+		let isSelected = selected.contains(id)
+		Button {
+			if isSelected { selected.remove(id) } else { selected.insert(id) }
 		} label: {
 			Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
 				.font(.title2)
@@ -158,7 +181,7 @@ struct AppCollection<App: NSManagedObject & AppInfoPresentable, Notice: View, Ro
 				.contentShape(Rectangle())
 		}
 		.buttonStyle(.plain)
-		.accessibilityLabel(Text(verbatim: app.name ?? .localized("Unknown")))
+		.accessibilityLabel(Text(verbatim: name))
 		.accessibilityAddTraits(isSelected ? .isSelected : [])
 	}
 }
@@ -168,6 +191,7 @@ struct AppCollection<App: NSManagedObject & AppInfoPresentable, Notice: View, Ro
 /// What is open above a list of apps.
 struct AppSheets {
 	var info: AnyApp?
+	var installed: InstalledApps.Row?
 	var signing: AnyApp?
 	var install: AnyApp?
 	var dylibs: AnyApp?
@@ -180,6 +204,10 @@ extension View {
 			.fullScreenCover(item: sheets.info) { app in
 				LibraryInfoView(app: app.base)
 					.compatNavigationTransition(id: app.id, ns: namespace)
+			}
+			.fullScreenCover(item: sheets.installed) { row in
+				InstalledInfoView(row: row)
+					.compatNavigationTransition(id: row.id, ns: namespace)
 			}
 			.sheet(item: sheets.install) { app in
 				InstallPreviewView(app: app.base, isSharing: app.archive)

@@ -3,7 +3,9 @@
 //  Sign
 //
 
+import AltSourceKit
 import CoreData
+import UIKit
 
 /// The unsigned apps that were downloaded from the store, by `ASRepository.App.origin(of:)`.
 /// An app that is deleted from Sign disappears here too.
@@ -37,6 +39,27 @@ final class StoreLibrary: NSObject, ObservableObject, NSFetchedResultsController
 	private func _update() {
 		let found = (_results.fetchedObjects ?? []).compactMap { app in app.source.map { ($0, app) } }
 		apps = Dictionary(found) { $1 }  // the newest one
+	}
+
+	/// The current version of an app in the store, if it is loaded and ready to be signed.
+	func downloaded(_ app: ASRepository.App) -> Imported? { app.origin().flatMap { apps[$0] } }
+
+	/// Asks first, then deletes the loaded file. The app can be loaded again.
+	@MainActor
+	func askToDelete(_ app: ASRepository.App) {
+		guard let imported = downloaded(app), let presenter = UIApplication.topViewController() else { return }
+		UIAlertController.showAlertWithCancel(
+			presenter,
+			title: .localized("Delete App?"),
+			message: .localized("“%@” is removed from Sign.", arguments: app.currentName),
+			actions: [
+				UIAlertAction(title: .localized("Delete"), style: .destructive) { _ in
+					// It can be gone by now, for example deleted by the Mac.
+					guard !imported.isDeleted, imported.managedObjectContext != nil else { return }
+					Storage.shared.deleteApp(for: imported)
+				}
+			]
+		)
 	}
 
 	func controllerDidChangeContent(_ controller: NSFetchedResultsController<NSFetchRequestResult>) {

@@ -57,7 +57,7 @@ struct LogsView: View {
 					}
 					Button(.localized("Share"), systemImage: "square.and.arrow.up", action: exportLogs)
 						.disabled(manager.entries.isEmpty)
-					Button(.localized("Clear"), systemImage: "trash") { _isClearing = true }
+					DeleteButton(title: .localized("Clear")) { _isClearing = true }
 						.disabled(manager.entries.isEmpty)
 						.confirmationDialog(String.localized("Clear"), isPresented: $_isClearing) {
 							Button(.localized("Clear"), role: .destructive) { manager.clear() }

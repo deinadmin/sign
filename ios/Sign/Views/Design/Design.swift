@@ -468,13 +468,13 @@ private struct FloatingCapsule: ViewModifier {
 	}
 }
 
-/// Delete in menus and toolbars. The role alone only colors the text, the symbol would keep the accent color.
+/// Delete in lists, menus and toolbars. The role alone only colors the text, the symbol would keep the accent color.
 struct DeleteButton: View {
 	var title: String = .localized("Delete")
 	let action: () -> Void
 
 	var body: some View {
-		Button(title, systemImage: "trash", role: .destructive, action: action).tint(.red)
+		Button(title, systemImage: "trash", role: .destructive, action: action).tint(.red).listItemTint(.red)
 	}
 }
 

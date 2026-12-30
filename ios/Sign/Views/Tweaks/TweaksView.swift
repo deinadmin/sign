@@ -72,7 +72,7 @@ struct TweaksView: View {
 			Button(.localized("Share"), systemImage: "square.and.arrow.up") {
 				UIActivityViewController.show(activityItems: [tweak])
 			}
-			DeleteButton(title: .localized("Delete…")) { _deleting = tweak }
+			DeleteButton { _deleting = tweak }
 		}
 		.swipeActions {
 			Button(.localized("Delete"), systemImage: "trash") { _deleting = tweak }.tint(.red)

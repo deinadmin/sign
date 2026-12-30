@@ -5,23 +5,89 @@
 
 import SwiftUI
 
-/// Downloads, imports and extractions, floating above the tab bar as long as they run.
+/// Everything that is being downloaded, imported or extracted, floating above the tab bar as long as it runs.
+/// A tap shows all of it.
 struct ActivityBar: View {
-	@ObservedObject private var _downloads = DownloadManager.shared
-	@ObservedObject private var _extractions = ExtractManager.shared
-
-	private var _count: Int { _downloads.manualDownloads.count + _extractions.extractItems.count }
+	private var _running = RunningActivities()
 
 	var body: some View {
+		let all = _running.all
 		ZStack {
-			if let download = _downloads.manualDownloads.first {
-				_DownloadActivity(download: download, more: _count - 1).id(download.id)
-			} else if let item = _extractions.extractItems.first {
-				_ExtractActivity(item: item, more: _count - 1).id(item.id)
+			if let first = all.first {
+				ActivityReader(activity: first) { _Content(info: $0, others: Array(all.dropFirst())) }
+				.frame(maxWidth: 520)
+				.padding(.horizontal, 16)
+				.padding(.vertical, 8)
+				.id(first.id)
 			}
 		}
 		.transition(.move(edge: .bottom).combined(with: .opacity))
-		.animation(.smooth, value: _count)
+		.animation(.smooth, value: all.map(\.id))
+	}
+
+	/// The icon and name of the app, and at the other end the button with the progress, which stops the download.
+	private struct _Content: View {
+		let info: ActivityInfo
+		let others: [RunningActivity]
+
+		var body: some View {
+			HStack(spacing: 0) {
+				Button { Router.shared.isShowingDownloads = true } label: { _label }
+					.buttonStyle(StillButtonStyle())
+				ActivityProgress(info: info).tabBarAccent().padding(.trailing, 10)
+			}
+			.contentShape(Capsule())
+			.modifier(_Glass())
+		}
+
+		private var _label: some View {
+			HStack(spacing: 12) {
+				_icons
+				VStack(alignment: .leading, spacing: 1) {
+					HStack(spacing: 6) {
+						Text(info.name).font(.subheadline.weight(.semibold)).lineLimit(1).truncationMode(.middle)
+						if !others.isEmpty {
+							Text(verbatim: "+\(others.count)")
+								.font(.caption2.weight(.semibold).monospacedDigit())
+								.foregroundStyle(.secondary)
+								.padding(.horizontal, 6)
+								.padding(.vertical, 1)
+								.background(.primary.opacity(0.08), in: Capsule())
+								// A long name gets shorter instead.
+								.fixedSize()
+						}
+					}
+					Text(info.detail).font(.caption.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1)
+				}
+				.frame(maxWidth: .infinity, alignment: .leading)
+			}
+			.padding(.horizontal, 12)
+			.padding(.vertical, 9)
+			.contentShape(Rectangle())
+		}
+
+		/// The next ones look out from behind the first.
+		private var _icons: some View {
+			HStack(spacing: -24) {
+				ActivityIcon(url: info.icon, size: 36, isOnGlass: true).zIndex(3)
+				ForEach(Array(others.prefix(2).enumerated()), id: \.element.id) { index, activity in
+					ActivityReader(activity: activity) { ActivityIcon(url: $0.icon, size: 36, isOnGlass: true) }
+						.scaleEffect(index == 0 ? 0.84 : 0.68, anchor: .trailing)
+						.zIndex(Double(2 - index))
+				}
+			}
+		}
+	}
+
+	/// Clear interactive glass. Older systems get a material, because the bar floats over the page.
+	private struct _Glass: ViewModifier {
+		func body(content: Content) -> some View {
+			if #available(iOS 26.0, *) {
+				content.glassEffect(.regular.interactive(), in: .capsule)
+			} else {
+				content.floatingCapsule()
+			}
+		}
 	}
 }
 
@@ -31,70 +97,30 @@ extension View {
 	}
 }
 
-private struct _DownloadActivity: View {
-	@ObservedObject var download: Download
-	let more: Int
+// MARK: - Sheet
 
-	private var _detail: String {
-		if download.onlyArchiving || download.unpackageProgress > 0 { return .localized("Importing") }
-		guard download.totalBytes > 0 else { return .localized("Downloading") }
-		return "\(download.bytesDownloaded.formattedByteCount) / \(download.totalBytes.formattedByteCount)"
-	}
+/// All running downloads. Closes by itself after the last one.
+struct RunningDownloadsView: View {
+	@Environment(\.dismiss) private var dismiss
+	private var _running = RunningActivities()
 
 	var body: some View {
-		_Activity(name: download.fileName, detail: _detail, progress: download.overallProgress, more: more)
-	}
-}
-
-private struct _ExtractActivity: View {
-	@ObservedObject var item: ExtractItem
-	let more: Int
-
-	var body: some View {
-		_Activity(name: item.fileName, detail: .localized("Extracting"), progress: item.progress, more: more)
-	}
-}
-
-private struct _Activity: View {
-	@Environment(\.accent) private var accent
-
-	let name: String
-	let detail: String
-	let progress: Double
-	let more: Int
-
-	var body: some View {
-		HStack(spacing: 12) {
-			ZStack {
-				Circle().stroke(.primary.opacity(0.1), lineWidth: 3)
-				Circle()
-					.trim(from: 0, to: min(1, max(0.02, progress)))
-					.stroke(accent, style: StrokeStyle(lineWidth: 3, lineCap: .round))
-					.rotationEffect(.degrees(-90))
+		let all = _running.all
+		NavigationStack {
+			List(all) { activity in
+				ActivityRow(activity: activity)
+					.listRowBackground(Color.clear)
+					.listRowInsets(EdgeInsets(top: 12, leading: 20, bottom: 12, trailing: 20))
+					.listSectionSeparator(.hidden, edges: .top)
 			}
-			.frame(width: 24, height: 24)
-			.animation(.smooth, value: progress)
-
-			VStack(alignment: .leading, spacing: 1) {
-				Text(name).font(.subheadline.weight(.medium)).lineLimit(1).truncationMode(.middle)
-				Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-			}
-			.frame(maxWidth: .infinity, alignment: .leading)
-
-			if more > 0 {
-				Text(verbatim: "+\(more)").font(.caption.weight(.medium)).foregroundStyle(.secondary)
-			}
-			Text(progress, format: .percent.precision(.fractionLength(0)))
-				.font(.subheadline.monospacedDigit())
-				.foregroundStyle(.secondary)
+			.listStyle(.plain)
+			.scrollContentBackground(.hidden)
+			.animation(.smooth, value: all.map(\.id))
+			.navigationTitle(.localized("Downloads"))
+			.navigationBarTitleDisplayMode(.inline)
 		}
-		.padding(.leading, 14)
-		.padding(.trailing, 18)
-		.padding(.vertical, 10)
-		.floatingCapsule()
-		.frame(maxWidth: 520)
-		.padding(.horizontal, 16)
-		.padding(.vertical, 8)
-		.accessibilityElement(children: .combine)
+		.presentationDetents([.medium, .large])
+		.presentationDragIndicator(.visible)
+		.onChange(of: all.isEmpty) { if $0 { dismiss() } }
 	}
 }

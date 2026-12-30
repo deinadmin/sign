@@ -6,6 +6,7 @@
 //
 
 import CoreData
+import SignSync
 
 // MARK: - Class extension: Apps (Shared)
 extension Storage {
@@ -46,10 +47,24 @@ struct AnyApp: Identifiable {
 	let base: AppInfoPresentable
 	var archive: Bool = false
 	var signAndInstall: Bool = false
+	/// The installed app it replaces.
+	var update: Installation?
 	
 	var id: String {
 		base.uuid ?? UUID().uuidString
 	}
+}
+
+/// New versions of several installed apps, ready to be signed.
+struct AppUpdates: Identifiable {
+	struct Item {
+		let app: AppInfoPresentable
+		/// The installed app it replaces.
+		let installed: Installation
+	}
+
+	let id = UUID()
+	let items: [Item]
 }
 
 protocol AppInfoPresentable {

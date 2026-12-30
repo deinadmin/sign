@@ -30,6 +30,7 @@ class Profile:
         self.digest = hashlib.sha256(raw).hexdigest()
         self.name = d.get("Name", "?")
         self.team = d.get("TeamName", "?")
+        self.team_id = (d.get("TeamIdentifier") or [None])[0]
         self.expires = d["ExpirationDate"]
         self.entitlements = d.get("Entitlements", {})
         self.app_id = self.entitlements.get("application-identifier", "?")

@@ -6,7 +6,7 @@ import PackageDescription
 let package = Package(
     name: "AltSourceKit",
 	platforms: [
-		.iOS(.v15),
+		.iOS(.v16),
 		.tvOS(.v15),
 		.macOS("14.0"),
 		.custom("xros", versionString: "1.3")

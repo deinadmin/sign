@@ -33,7 +33,7 @@ struct LibraryInfoView: View {
 							.font(.callout)
 							.foregroundStyle(Color.secondary)
 						if app.isSigned {
-							InstallButton(name: app.name ?? "") { _isInstalling = true }
+							HeroButton(title: .localized("Install"), label: .localized("Install %@", arguments: app.name ?? "")) { _isInstalling = true }
 								.padding(.top, 16)
 						}
 					}
@@ -132,14 +132,15 @@ extension LibraryInfoView {
 }
 
 /// Looks like the button that gets an app on its page in the store.
-private struct InstallButton: View {
+struct HeroButton: View {
 	@Environment(\.accent) private var accent
-	let name: String
+	let title: String
+	let label: String
 	let action: () -> Void
 	
 	var body: some View {
 		Button(action: action) {
-			Text(.localized("Install"))
+			Text(title)
 				.font(.body.weight(.semibold))
 				.foregroundStyle(.white)
 				.fixedSize()
@@ -149,6 +150,6 @@ private struct InstallButton: View {
 				.glassCapsule(tint: accent)
 		}
 		.buttonStyle(StillButtonStyle())
-		.accessibilityLabel(Text(verbatim: .localized("Install %@", arguments: name)))
+		.accessibilityLabel(Text(verbatim: label))
 	}
 }

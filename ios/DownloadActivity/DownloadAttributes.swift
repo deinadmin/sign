@@ -34,9 +34,11 @@ struct DownloadAttributes: ActivityAttributes {
 struct CancelDownloadIntent: LiveActivityIntent {
 	static let title: LocalizedStringResource = "Cancel"
 	static let isDiscoverable = false
+	/// Opens Sign, because it has to ask first. An activity cannot do that.
+	static let supportedModes: IntentModes = .foreground
 
-	/// Set by the app, where the intent runs.
-	@MainActor static var cancel: ((String) -> Void)?
+	/// Set by the app, where the intent runs. Asks whether to stop, and returns false if it does not know the download.
+	@MainActor static var cancel: ((String) -> Bool)?
 
 	@Parameter(title: "ID") var id: String
 
@@ -44,8 +46,8 @@ struct CancelDownloadIntent: LiveActivityIntent {
 	init(id: String) { self.id = id }
 
 	@MainActor func perform() async throws -> some IntentResult {
-		Self.cancel?(id)
-		// Also if the app was closed in the meantime and no longer knows the download.
+		if Self.cancel?(id) == true { return .result() }
+		// The app was closed in the meantime.
 		for activity in Activity<DownloadAttributes>.activities where activity.attributes.id == id {
 			await activity.end(nil, dismissalPolicy: .immediate)
 		}

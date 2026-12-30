@@ -60,11 +60,18 @@ IPAs ohne Zertifikat (ad hoc oder nur geändert) bekommen einen eigenen Dateinam
 
 Wird das Fenster geschlossen, bleibt Sign in der Menüleiste und verschwindet aus dem Dock. Das Menü öffnet das Fenster wieder oder beendet die App, ebenso beendet sie ⌘Q.
 
-Der **Store** zeigt Apps aus AltStore-Quellen, wie in der iPhone-App und mit denselben drei Quellen zu Beginn. Geladene Apps landen in `downloads/` und öffnen sich direkt zum Signieren. Ist die neueste Version schon geladen, steht dort **Sign** statt **Get** (gemerkt in `downloads/.store.json`). Die Apps aller Quellen bleiben gespeichert und sind sofort da. Beide Apps fragen die Quellen alle 30 Minuten im Hintergrund ab, oder wenn man die Liste nach unten zieht, und ändern nur, was sich unterscheidet.
+Der **Store** zeigt Apps aus AltStore-Quellen, wie in der iPhone-App und mit denselben drei Quellen zu Beginn. Geladene Apps landen in `downloads/` und öffnen sich direkt zum Signieren. Ist die neueste Version schon geladen, steht dort **Sign** statt **Get** (gemerkt in `downloads/.store.json`). Die Apps aller Quellen bleiben gespeichert und sind sofort da. Beide Apps fragen die Quellen alle 30 Minuten im Hintergrund ab, oder wenn man die Liste nach unten zieht, und ändern nur, was sich unterscheidet. Die Seite einer App ergänzt, was die Quelle nicht angibt, aus dem App Store: Screenshots, Beschreibung, Bewertung, Alter und Sprachen. Dafür fragt Sign bei Apple nach der Bundle-ID. Ist sie dort unbekannt, sucht es den Namen und nimmt den Treffer nur, wenn auch der Entwickler passt.
 
 **Pair iPhone…** koppelt ein iPhone per QR-Code. Danach haben beide dieselben Zertifikate und Store-Quellen, auch in verschiedenen Netzen. Die Daten liegen verschlüsselt im eigenen Cloudflare-Konto, die Anmeldung ist nur einmal nötig. Wie das funktioniert und was noch nicht geprüft ist, steht in [`docs/pairing.md`](docs/pairing.md).
 
-Die Seitenleiste zeigt Geräte im Netzwerk mit einem grauen Netzwerk-Symbol und gekoppelte Geräte mit einem grünen Punkt. Ein Klick auf ein Gerät bietet an, die iPhone-App darauf zu installieren oder es zu koppeln.
+Die Seitenleiste zeigt Geräte im Netzwerk mit einem grauen Netzwerk-Symbol und gekoppelte Geräte mit einem grünen Punkt. Ein Klick auf ein Gerät öffnet seine Seite:
+
+- **Nicht gekoppelt:** koppeln oder die iPhone-App darauf installieren.
+- **Gekoppelt:** alle Apps, die nicht aus dem App Store kommen, Updates zuerst. Ganz oben steht Sign selbst, wenn dieser Mac eine neuere iPhone-App mitbringt als die installierte. **Update** lädt die neue Version, signiert sie mit denselben Optionen wie beim letzten Mal und installiert sie. Weiß dieser Mac nicht, wie die App signiert wurde, fehlt ein Tweak oder passt kein Zertifikat desselben Teams, öffnen sich stattdessen die Signier-Optionen. Die Quelle für Updates steht im Kontextmenü.
+
+Verbindet man ein gekoppeltes iPhone einmal per Kabel, bekommt Sign darauf eine Kopplungsdatei und kann Apps dann [ohne Nachfrage installieren](docs/pairing.md#ohne-nachfrage-installieren).
+
+Die App-Liste braucht Xcode und ein erreichbares Gerät. Wie sie auf das iPhone kommt, steht in [`docs/pairing.md`](docs/pairing.md#installierte-apps).
 
 Änderungen an `signcli/` oder `mac/` brauchen `make mac`. `make mac-dev` nutzt den Python-Teil direkt aus dem Projektordner, dort reicht ein Neustart.
 

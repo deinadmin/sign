@@ -1,5 +1,6 @@
 import AppKit
 import Observation
+import SignSync
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -44,7 +45,11 @@ private struct Event<T: Decodable>: Decodable { let data: T }
 
 @Observable
 final class Store {
-    var pane: Pane = Pane(rawValue: UserDefaults.standard.string(forKey: "pane") ?? "") ?? .library
+    var pane: Pane = Pane(rawValue: UserDefaults.standard.string(forKey: "pane") ?? "") ?? .library {
+        didSet { device = nil }
+    }
+    /// The device whose page is open instead of a pane.
+    var device: DeviceEntry.ID?
     /// The part of the library that is open.
     var shelf: Shelf = .imported
     var phase: Phase = .empty
@@ -59,6 +64,8 @@ final class Store {
     private(set) var setup: Setup?
 
     private(set) var devices: [Device] = []
+    /// The apps on the paired devices.
+    @ObservationIgnored private(set) var inventory: Inventory!
     private(set) var devicesLoaded = false
     /// This Mac, if it can run iOS apps. It is not in `devices`: it needs no connection and no Xcode.
     private(set) var mac: Device?
@@ -82,7 +89,7 @@ final class Store {
     private(set) var pairing: LinkState?
     /// The sheet shows the code although something is paired already.
     private(set) var isAddingPhone = false
-    /// Installations of the iPhone app from the sidebar.
+    /// Installations of the iPhone app from the page of a device.
     private(set) var companions: [Device.ID: InstallState] = [:]
     var isPairing = false {
         didSet { if oldValue, !isPairing { closePairing() } }
@@ -97,16 +104,21 @@ final class Store {
         identities.first { $0.id == identityID && $0.problem == nil } ?? identities.first { $0.problem == nil }
     }
 
-    private let bridge = Bridge()
+    let bridge = Bridge()
     /// Counts the apps that were opened. Only the last one gets on the screen.
     private var openings = 0
     private var started = false
-    private var windowIsOpen = false
+    private(set) var windowIsOpen = false
 
     // MARK: Start
 
     init() {
         sync = SyncCenter(bridge: bridge, catalog: catalog)
+        inventory = Inventory(self)
+        #if DEBUG
+        device = UserDefaults.standard.string(forKey: "device")
+        #endif
+        sync.look = { [weak self] in self?.inventory.sighting(of: $0) }
         sync.onError = { [weak self] in self?.error = $0 }
         sync.onChange = { [weak self] in self?.reload() }
         catalog.onEdit = { [weak self] in self?.sync.syncSoon() }
@@ -115,7 +127,7 @@ final class Store {
         catalog.onDownload = { [weak self] file in
             guard let self else { return }
             // Do not take the user away from something else.
-            guard pane == .store, setup == nil, case .empty = phase else { return attempt { try await self.loadApps() } }
+            guard pane == .store, device == nil, setup == nil, case .empty = phase else { return attempt { try await self.loadApps() } }
             openIPA(file)
         }
     }
@@ -188,6 +200,23 @@ final class Store {
         Task { try? await bridge.run("pair.close") }
     }
 
+    /// Every device once. Paired ones that are also reachable for installing come first, then the other paired ones.
+    var deviceEntries: [DeviceEntry] {
+        var known: Set<Device.ID> = []
+        let phones = sync.phones.map { phone in
+            let device = phone.device(in: devices.filter { !known.contains($0.id) })
+            if let device { known.insert(device.id) }
+            return DeviceEntry(device: device, phone: phone)
+        }
+        let others = devices.filter { !known.contains($0.id) }.map { DeviceEntry(device: $0, phone: nil) }
+        return phones.filter(\.isOnline) + phones.filter { !$0.isOnline } + others.filter(\.isOnline) + others.filter { !$0.isOnline }
+    }
+
+    /// The device whose page is open. Its ID can change when it gets paired.
+    var openDevice: DeviceEntry? {
+        device.flatMap { id in deviceEntries.first { $0.id == id || $0.phone?.id == id || $0.device?.id == id } }
+    }
+
     // MARK: The iPhone app
 
     /// The certificate to install Sign on a device with: the selected one, or another that includes the device.
@@ -230,6 +259,7 @@ final class Store {
         reload()
         attempt { self.mac = try await self.bridge.call("mac.info", as: Device?.self) }
         sync.start()
+        inventory.start()
     }
 
     // MARK: Setup
@@ -285,22 +315,32 @@ final class Store {
         case "devices":
             struct List: Decodable { let items: [Device] }
             guard let list = data(List.self) else { return }
+            let before = Set(devices.filter(\.online).map(\.id))
             withAnimation(.smooth) { devices = list.items; devicesLoaded = true }
             sync.devices = list.items
+            inventory.appeared(Set(list.items.filter(\.online).map(\.id)).subtracting(before))
         case "progress":
             if case .signing = phase, let step = data(String.self) { withAnimation(.smooth) { phase = .signing(step) } }
         case "link":
+            let before = link?.activity
             withAnimation(.smooth) { link = data(LinkState.self) }
+            if link?.activity == "downloaded", before != "downloaded" { inventory.linkUsed() }
             closeIdleSession()
         case "pairing":
             if isPairing { withAnimation(.smooth) { pairing = data(LinkState.self) } }
         case "companions":
+            let before = companions
             withAnimation(.smooth) { companions.merge(data([String: InstallState].self) ?? [:]) { $1 } }
+            inventory.installed(before, companions)
+        case "updates":
+            inventory.handle(data([String: InstallState].self) ?? [:])
         case "pairing.hello":
             struct Hello: Decodable { let hello: Data?; let link: String? }
             if isPairing, let hello = data(Hello.self) { sync.greet(hello.hello, hello.link) }
         case "installs":
+            let before = installs
             withAnimation(.smooth) { installs = data([String: InstallState].self) ?? [:] }
+            inventory.installed(before, installs)
             closeIdleSession()
         default: break
         }
@@ -433,11 +473,11 @@ final class Store {
     }
 
     func addTweak(_ url: URL) {
-        if case .editing = phase, pane == .library {} else { pane = .tweaks }
+        if case .editing = phase, pane == .library, device == nil {} else { pane = .tweaks }
         attempt {
             let path = try await self.bridge.call("tweaks.add", ["path": url.path], as: String.self)
             try await self.loadTweaks()
-            if case .editing = self.phase, self.pane == .library { self.draft?.tweaks.insert(path) }
+            if case .editing = self.phase, self.pane == .library, self.device == nil { self.draft?.tweaks.insert(path) }
         }
     }
 
@@ -450,7 +490,7 @@ final class Store {
 
     // MARK: Library
 
-    private func loadApps() async throws {
+    func loadApps() async throws {
         struct Reply: Decodable { let items: [AppInfo] }
         let items = try await bridge.call("signed.list", as: Reply.self).items
         let imported = try await bridge.call("imported.list", as: Reply.self).items
@@ -511,6 +551,15 @@ final class Store {
         }
     }
 
+    /// Moves the downloaded file of an app from the store to the Trash.
+    func deleteDownload(_ file: URL) {
+        attempt {
+            defer { self.catalog.findDownloads() }  // it can be gone already
+            try await self.bridge.run("imported.delete", ["path": file.path])
+            try await self.loadApps()
+        }
+    }
+
     func contents(of app: AppInfo) async -> Contents? {
         try? await bridge.call("ipa.contents", ["path": app.path], as: Contents.self)
     }
@@ -533,8 +582,8 @@ final class Store {
 
     // MARK: Sign and install
 
-    /// Imports the app if it is not in the library yet, and shows its options.
-    func openIPA(_ url: URL) {
+    /// Imports the app if it is not in the library yet, and shows its options. `note` tells why an update needs a look.
+    func openIPA(_ url: URL, updating installed: Installation? = nil, note: String? = nil) {
         if case .signing = phase { return }
         closeSession()
         openings += 1
@@ -552,7 +601,10 @@ final class Store {
                 guard opening == openings else { return try await loadApps() }
                 if path != url.path { shelf = .imported }
                 contents = nil
-                withAnimation { (draft, pane, phase) = (newDraft(app), .library, .editing) }
+                withAnimation {
+                    (draft, pane, phase) = (newDraft(app, updating: installed), .library, .editing)
+                    draft?.note = note
+                }
                 let shown = ContinuousClock.now
                 let contents = try await bridge.call("ipa.contents", ["path": app.path], as: Contents.self)
                 try? await Task.sleep(until: shown + .seconds(0.5))  // they change the page, so not while it fades in
@@ -575,15 +627,20 @@ final class Store {
         }
     }
 
-    private func newDraft(_ app: AppInfo) -> Draft {
+    func newDraft(_ app: AppInfo, updating installed: Installation? = nil) -> Draft {
         var draft = Draft(app, defaults)
         draft.suggestBundleID(defaults, identity)
+        if let installed { draft.replace(installed, like: inventory.recipe(for: installed.id)) }
         return draft
     }
 
     /// Back to the app as it was opened.
     func resetDraft() {
-        if let app = draft?.app { withAnimation(.smooth) { draft = newDraft(app) } }
+        guard let old = draft else { return }
+        withAnimation(.smooth) {
+            draft = newDraft(old.app, updating: old.update)
+            draft?.note = old.note
+        }
     }
 
     func suggestBundleID() { draft?.suggestBundleID(defaults, identity) }
@@ -595,6 +652,7 @@ final class Store {
         Task {
             do {
                 let result = try await bridge.call("ipa.sign", parameters, as: Installable.self)
+                inventory.remember(draft)
                 // A small app is done before this screen has faded in. The next one would cut it off.
                 try? await Task.sleep(until: shown + .seconds(0.8))
                 shelf = .signed
@@ -609,7 +667,7 @@ final class Store {
 
     /// For `ipa.sign` in Python. Nil if the certificate is missing.
     private func parameters(for draft: Draft) -> [String: Any]? {
-        var parameters: [String: Any] = ["path": draft.app.path, "options": draft.parameters]
+        var parameters: [String: Any] = ["path": draft.app.path, "options": inventory.options(for: draft)]
         if draft.options.needsCertificate {
             guard let identity else { return nil }
             parameters["identity"] = identity.id
@@ -632,6 +690,7 @@ final class Store {
                     if let problem = draft.problem { throw BridgeError(message: problem) }
                     guard let parameters = parameters(for: draft) else { throw BridgeError(message: "The certificate is missing.") }
                     try await bridge.run("ipa.sign", parameters)
+                    inventory.remember(draft)
                 } catch { problems.append("\(app.name): \(error.localizedDescription)") }
             }
             try? await bridge.run("install.close")  // every app opens for installing

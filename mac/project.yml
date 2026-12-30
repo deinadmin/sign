@@ -15,6 +15,7 @@ settings:
 packages:
   SignSync: { path: ../sync }  # encryption, pairing and sync, shared with the iPhone app
   AltSourceKit: { path: ../ios/AltSourceKit }  # reads app sources, shared with the iPhone app
+  IDeviceKit: { path: ../ios/IDeviceKit }  # makes pairing files for the iPhone app
 targets:
   Sign:
     type: application
@@ -33,6 +34,8 @@ targets:
       - target: Thumbnail
       - package: AltSourceKit
       - { package: SignSync, products: [SignSync, SignCloud] }
+      - { package: IDeviceKit, product: IDevice }
+      - sdk: SystemConfiguration.framework  # for IDevice
     postBuildScripts:
       - name: Bundle Python core and tools
         script: '"$SRCROOT/bundle.sh" "$TARGET_BUILD_DIR/$WRAPPER_NAME"'

@@ -21,6 +21,8 @@ struct SourceAppsDetailView: View {
 	
 	/// The icon colors the page. It is there from the start, unless the list has not loaded it yet.
 	@State private var _icon: UIImage?
+	/// The same app in the App Store. It fills in what the source does not say.
+	@State private var _store: AppStoreEntry?
 	/// The icon and the name are above the visible part, so the title bar shows them.
 	@State private var _isHeroHidden = false
 	@State private var _width: CGFloat = 0
@@ -37,14 +39,16 @@ struct SourceAppsDetailView: View {
 			VStack(alignment: .leading, spacing: 14) {
 				_hero
 				
-				if let screenshotURLs = app.screenshotURLs, !screenshotURLs.isEmpty {
+				if let _store {
+					StoreFacts(entry: _store).transition(.opacity)
+				}
+				
+				let screenshotURLs = _screenshotURLs
+				if !screenshotURLs.isEmpty {
 					_screenshots(screenshotURLs: screenshotURLs)
 				}
 				
-				if
-					let currentVer = app.currentVersion,
-					let whatsNewDesc = app.currentAppVersion?.localizedDescription
-				{
+				if let currentVer = app.currentVersion, let whatsNewDesc = _whatsNew {
 					_card(.localized("What's New")) {
 						AppVersionInfo(
 							version: currentVer,
@@ -67,7 +71,7 @@ struct SourceAppsDetailView: View {
 					}
 				}
 				
-				if let appDesc = app.localizedDescription, !appDesc.isEmpty {
+				if let appDesc = _description ?? _store?.description, !appDesc.isEmpty {
 					_card(.localized("Description")) {
 						ExpandableText(text: appDesc, lineLimit: 5)
 					}
@@ -83,6 +87,10 @@ struct SourceAppsDetailView: View {
 					}
 				}
 				
+				if let _store {
+					_appStore(_store)
+				}
+				
 				if let permissions = app.appPermissions {
 					_permissions(permissions)
 				}
@@ -95,6 +103,11 @@ struct SourceAppsDetailView: View {
 		.coordinateSpace(name: Self._space)
 		.onGeometryChange(for: CGFloat.self) { $0.size.width } action: { _width = $0 }
 		.background { Ambience(image: _icon) }
+		.task(id: app.key) {
+			let found = await AppStore.shared.entry(for: app)
+			guard !Task.isCancelled, found != _store else { return }
+			withAnimation(.smooth) { _store = found }
+		}
 		.navigationBarTitleDisplayMode(.inline)
 		.toolbar {
 			_barItems
@@ -111,14 +124,12 @@ struct SourceAppsDetailView: View {
 				UIActivityViewController.show(activityItems: [sharedString])
 			}
 		}
-		.accent(_icon.flatMap { Color(icon: $0) })
+		.pageAccent(_icon.flatMap { Color(icon: $0) })
 		.fullScreenCover(isPresented: $_isScreenshotPreviewPresented) {
-			if let screenshotURLs = app.screenshotURLs {
-				ScreenshotPreviewView(
-					screenshotURLs: screenshotURLs,
-					initialIndex: _selectedScreenshotIndex
-				)
-			}
+			ScreenshotPreviewView(
+				screenshotURLs: _screenshotURLs,
+				initialIndex: _selectedScreenshotIndex
+			)
 		}
     }
 }
@@ -128,6 +139,21 @@ extension SourceAppsDetailView {
 	private static let _space = "page"
 	
 	private var _size: String? { (app.currentAppVersion?.size.map(Int64.init) ?? app.size)?.formattedByteCount }
+	
+	/// Those of the source show what was changed in the app.
+	private var _screenshotURLs: [URL] {
+		let isPad = UIDevice.current.userInterfaceIdiom == .pad
+		let own = app.currentScreenshots(pad: isPad)
+		return own.isEmpty ? _store?.screenshots(pad: isPad) ?? [] : own
+	}
+	
+	private var _description: String? { app.localizedDescription.flatMap { $0.isEmpty ? nil : $0 } }
+	
+	/// The notes from the App Store only fit if it is the same version.
+	private var _whatsNew: String? {
+		if let own = app.currentAppVersion?.localizedDescription ?? app.versionDescription, !own.isEmpty { return own }
+		return _store?.version == app.currentVersion ? _store?.releaseNotes : nil
+	}
 	
 	/// They always exist, because the title bar does not animate items that come and go.
 	@ToolbarContentBuilder
@@ -159,7 +185,7 @@ extension SourceAppsDetailView {
 	private var _hero: some View {
 		VStack(spacing: 4) {
 			// LazyImage is empty at first, even if the image is cached.
-			LazyImage(url: _icon == nil ? app.iconURL : nil) { _ in
+			LazyImage(url: _icon == nil ? app.iconURL ?? _store?.iconURL : nil) { _ in
 				if let _icon {
 					Image(uiImage: _icon).appIconStyle(size: 104)
 				} else {
@@ -176,13 +202,13 @@ extension SourceAppsDetailView {
 				.font(.title.weight(.semibold))
 				.multilineTextAlignment(.center)
 				.onGeometryChange(for: Bool.self) { $0.frame(in: .named(Self._space)).maxY < 0 } action: { _isHeroHidden = $0 }
-			if let subtitle = app.currentDescription ?? app.developer {
+			if let subtitle = _store?.subtitle(for: app.name) ?? app.subtitle ?? app.developer ?? _store?.developer {
 				Text(subtitle)
 					.foregroundStyle(.secondary)
 					.multilineTextAlignment(.center)
 			}
 			
-			DownloadButtonView(app: app, place: .page)
+			DownloadActionsView(app: app)
 				.padding(.top, 16)
 		}
 		.frame(maxWidth: .infinity)
@@ -196,13 +222,49 @@ extension SourceAppsDetailView {
 			if let value, !value.isEmpty { rows.append((title, value)) }
 		}
 		add(.localized("Source"), source.name)
-		add(.localized("Developer"), app.developer)
+		add(.localized("Developer"), app.developer ?? _store?.developer)
 		add(.localized("Version"), app.currentVersion)
 		add(.localized("Size"), _size)
-		add(.localized("Category"), app.category?.capitalized)
+		add(.localized("Category"), app.category?.capitalized ?? _store?.category)
+		add(.localized("Compatibility"), app.currentAppVersion?.minOSVersion.map { .localized("iOS %@ or later", arguments: $0.description) })
 		add(.localized("Updated"), app.currentDate?.date.formatted(date: .abbreviated, time: .omitted))
 		add(.localized("Bundle ID"), app.id)
 		return rows
+	}
+	
+	/// What Apple says about the original app. The one from the source can be older or changed.
+	private func _appStore(_ entry: AppStoreEntry) -> some View {
+		_card(.localized("In the App Store")) {
+			// Otherwise it is already in the card for the description.
+			if _description != nil, let text = entry.description, !text.isEmpty {
+				ExpandableText(text: text, lineLimit: 5)
+				Divider()
+			}
+			let rows: [(title: String, value: String?)] = [
+				(.localized("Name"), entry.name),
+				(.localized("Developer"), entry.developer),
+				(.localized("Version"), entry.version),
+				(.localized("Updated"), entry.updatedDate?.formatted(date: .abbreviated, time: .omitted)),
+				(.localized("Price"), entry.price),
+				(.localized("Compatibility"), entry.minimumOS.map { .localized("iOS %@ or later", arguments: $0) })
+			]
+			ForEach(rows.indices, id: \.self) { index in
+				if let value = rows[index].value {
+					LabeledContent(rows[index].title) {
+						Text(value).multilineTextAlignment(.trailing).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+					}
+					Divider()
+				}
+			}
+			if let url = entry.pageURL {
+				Link(destination: url) {
+					Label(.localized("View in App Store"), systemImage: "arrow.up.forward.app")
+						.frame(maxWidth: .infinity, alignment: .leading)
+						.contentShape(Rectangle())
+				}
+			}
+		}
+		.transition(.opacity)
 	}
 	
 	private func _card<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
@@ -243,15 +305,15 @@ extension SourceAppsDetailView {
 							image
 								.resizable()
 								.aspectRatio(contentMode: .fit)
-								.frame(
-									maxWidth: 340,
-									maxHeight: 400
-								)
 								.clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
 								.overlay {
 									RoundedRectangle(cornerRadius: 16, style: .continuous)
 										.strokeBorder(.primary.opacity(0.1), lineWidth: 0.5)
 								}
+								.frame(
+									maxWidth: 340,
+									maxHeight: 400
+								)
 								.onTapGesture {
 									_selectedScreenshotIndex = index
 									_isScreenshotPreviewPresented = true

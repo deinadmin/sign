@@ -225,7 +225,11 @@ struct SigningOptionsView: View {
                     Text(title)
                 }
             } icon: {
-                Image(systemName: systemImage)
+                if systemImage == "trash" {
+                    Image(systemName: systemImage).foregroundStyle(.red)
+                } else {
+                    Image(systemName: systemImage)
+                }
             }
         }
     }

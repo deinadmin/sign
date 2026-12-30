@@ -118,6 +118,6 @@ extension CertificatesView {
 		Button(.localized("Check Status Again"), systemImage: "arrow.clockwise") { _trust.check(cert, again: true) }
 			.disabled(_trust.status(of: cert).isBad)
 		Divider()
-		DeleteButton(title: .localized("Delete…")) { _deleting = cert }
+		DeleteButton { _deleting = cert }
 	}
 }

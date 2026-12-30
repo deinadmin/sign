@@ -192,7 +192,7 @@ private struct Overview: View {
         } message: { _ in Text("It keeps the certificates and sources it has, but gets no changes anymore.") }
         .confirmationDialog("Turn off sync?", isPresented: $isTurningOff) {
             Button("Turn Off", role: .destructive) { sync.turnOff(completely: false) }
-            if sync.account != nil { Button("Turn Off and Delete the Worker…", role: .destructive) { sync.turnOff(completely: true) } }
+            if sync.account != nil { Button("Turn Off and Delete the Worker", role: .destructive) { sync.turnOff(completely: true) } }
         } message: {
             Text("All devices are unpaired and the encrypted data is deleted from Cloudflare. Certificates and sources stay on your devices. Deleting the empty Worker “\(sync.worker)” needs another sign-in.")
         }

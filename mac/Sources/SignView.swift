@@ -158,6 +158,10 @@ private struct Hero: View {
                       systemImage: "lock.fill")
                     .font(.callout).foregroundStyle(.orange).padding(.top, 6)
             }
+            if let note = draft.note {
+                Label(note, systemImage: "exclamationmark.triangle.fill")
+                    .font(.callout).foregroundStyle(.orange).multilineTextAlignment(.center).padding(.top, 6)
+            }
         }
         .frame(maxWidth: .infinity)
         .padding(.top, 8)

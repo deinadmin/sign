@@ -128,6 +128,10 @@ class Sync(unittest.TestCase):
             self.assertEqual(os.stat(path).st_mtime_ns, before)
             app = ipa.App(path)
             self.assertEqual((app.name, app.bundle_id), ("Sign", "local.sign.ios"))
+            info = self.bridge.do_companion_info()
+            self.assertEqual((info["version"], info["build"]), (app.version, app.build))
+            with mock.patch.object(core, "companion_source", lambda: None):
+                self.assertIsNone(self.bridge.do_companion_info())
 
             # From the sidebar. The unpacked copy disappears afterwards.
             used = []

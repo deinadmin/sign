@@ -9,6 +9,8 @@ struct StoreView: View {
     @State private var only: Source.ID?
     @State private var search = ""
     @State private var editing = false
+    @State private var deleting: DeleteDownloadButton.Downloaded?
+    @Environment(Store.self) private var store
     @State private var list = OfferList()
     /// What is on the screen, and what was asked for.
     @State private var found: (query: Query, offers: [Offer])?
@@ -33,12 +35,15 @@ struct StoreView: View {
     }
 
     var body: some View {
-        PageStack(item: $open) { content } page: { OfferPage(catalog: catalog, offer: $0, isOpen: open != nil) { open = nil } }
+        PageStack(item: $open) { content } page: { OfferPage(catalog: catalog, offer: $0, isOpen: open != nil, delete: { deleting = $0 }) { open = nil } }
             .background {
                 // Next to the list instead of around it, so that the list keeps its place while the search is gone.
                 if open == nil { Color.clear.searchable(text: $search, prompt: "Search the Store").toolbar { toolbar } }
             }
         .sheet(isPresented: $editing) { SourcesView(catalog: catalog) }
+        .confirmationDialog("Move “\(deleting?.name ?? "")” to the Trash?", isPresented: .init(presence: $deleting), presenting: deleting) { app in
+            Button("Move to Trash", role: .destructive) { store.deleteDownload(app.file) }
+        } message: { _ in Text("Apps you already signed stay in the library.") }
         .task(id: query) { await find() }
         .onAppear {
             catalog.load()
@@ -62,6 +67,7 @@ struct StoreView: View {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 290, maximum: 460), spacing: 14)], spacing: 14) {
                     ForEach(offers) { offer in
                         Button { open = offer } label: { OfferRow(catalog: catalog, offer: offer) }.buttonStyle(.plain)
+                            .contextMenu { DeleteDownloadButton(catalog: catalog, app: offer.app) { deleting = $0 } }
                     }
                 }
                 .padding(.horizontal, 24)
@@ -168,7 +174,7 @@ private struct PullToRefresh: ViewModifier {
 }
 
 /// The icon of an app or source from the web.
-private struct RemoteIcon: View {
+struct RemoteIcon: View {
     let url: URL?
     var size: CGFloat = 52
     var loaded: (NSImage) -> Void = { _ in }
@@ -209,11 +215,14 @@ private struct OfferPage: View {
     let offer: Offer
     /// False while the page slides out.
     let isOpen: Bool
+    let delete: (DeleteDownloadButton.Downloaded) -> Void
     let back: () -> Void
     @State private var allVersions = false
     /// The icon and the name are above the visible part, so the toolbar shows them.
     @State private var isHeroHidden = false
     @State private var width: CGFloat = 0
+    /// The same app in the App Store. It fills in what the source does not say.
+    @State private var store: AppStoreEntry?
     private nonisolated static let space = "page"
 
     private var app: ASRepository.App { offer.app }
@@ -222,18 +231,17 @@ private struct OfferPage: View {
         ScrollView {
             VStack(spacing: 22) {
                 VStack(spacing: 4) {
-                    RemoteIcon(url: app.iconURL, size: 104) { catalog.glow = (offer.id, $0) }.padding(.bottom, 10)
+                    RemoteIcon(url: app.iconURL ?? store?.iconURL, size: 104) { catalog.glow = (offer.id, $0) }.padding(.bottom, 10)
                     Text(app.currentName).font(.title.weight(.semibold))
                         .onGeometryChange(for: Bool.self) { $0.frame(in: .named(Self.space)).maxY < 0 } action: { isHeroHidden = $0 }
-                    if let text = app.subtitle ?? app.developer { Text(text).foregroundStyle(.secondary) }
-                    GetButton(catalog: catalog, app: app, place: .page).padding(.top, 14)
+                    if let text = store?.subtitle(for: app.name) ?? app.subtitle ?? app.developer ?? store?.developer { Text(text).foregroundStyle(.secondary) }
+                    GetActions(catalog: catalog, app: app, delete: delete).padding(.top, 14)
                 }
                 .multilineTextAlignment(.center)
-                if let shots = app.screenshotURLs, !shots.isEmpty { Screenshots(urls: shots) }
-                if let text = app.localizedDescription, !text.trimmed.isEmpty { card("Description") { LongText(text: text) } }
-                if let text = app.currentAppVersion?.localizedDescription ?? app.versionDescription, !text.trimmed.isEmpty {
-                    card("What’s New") { LongText(text: text) }
-                }
+                if let store { StoreFacts(entry: store).transition(.opacity) }
+                if !screenshots.isEmpty { Screenshots(urls: screenshots) }
+                if let text = description ?? store?.description { card("Description") { LongText(text: text) } }
+                if let text = whatsNew { card("What’s New") { LongText(text: text) } }
                 card("Information") {
                     ForEach(facts, id: \.0) { fact in
                         LabeledContent(fact.0) { Text(fact.1).textSelection(.enabled) }
@@ -241,6 +249,7 @@ private struct OfferPage: View {
                     }
                 }
                 if let versions = app.versions, versions.count > 1 { older(Array(versions.dropFirst())) }
+                if let store { appStore(store) }
                 permissions
             }
             .padding(.horizontal, 24)
@@ -251,6 +260,11 @@ private struct OfferPage: View {
         .coordinateSpace(name: Self.space)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .background { Ambience(image: catalog.glow?.image) }  // the window's own glow is behind this page
+        .task(id: offer.id) {
+            let found = await AppStore.shared.entry(for: app)
+            guard !Task.isCancelled, found != store else { return }
+            withAnimation(.smooth) { store = found }
+        }
         .toolbar {
             if isOpen {
                 ToolbarItem(placement: .navigation) {
@@ -268,6 +282,20 @@ private struct OfferPage: View {
         .onDisappear {
             if catalog.glow?.id == offer.id { withAnimation(.smooth) { catalog.glow = nil } }
         }
+    }
+
+    /// Those of the source show what was changed in the app.
+    private var screenshots: [URL] {
+        let own = app.currentScreenshots(pad: false)
+        return own.isEmpty ? store?.screenshots(pad: false) ?? [] : own
+    }
+
+    private var description: String? { app.localizedDescription.flatMap { $0.trimmed.isEmpty ? nil : $0 } }
+
+    /// The notes from the App Store only fit if it is the same version.
+    private var whatsNew: String? {
+        if let own = app.currentAppVersion?.localizedDescription ?? app.versionDescription, !own.trimmed.isEmpty { return own }
+        return store?.version == app.currentVersion ? store?.releaseNotes : nil
     }
 
     private var size: String? {
@@ -289,11 +317,32 @@ private struct OfferPage: View {
     }
 
     private var facts: [(String, String)] {
-        [("Source", offer.source.title), ("Developer", app.developer), ("Version", app.currentVersion),
+        [("Source", offer.source.title), ("Developer", app.developer ?? store?.developer), ("Version", app.currentVersion),
                 ("Size", size),
-                ("Minimum iOS", app.currentAppVersion?.minOSVersion?.description), ("Category", app.category?.capitalized),
+                ("Minimum iOS", app.currentAppVersion?.minOSVersion?.description), ("Category", app.category?.capitalized ?? store?.category),
                 ("Updated", app.currentDate?.date.formatted(date: .long, time: .omitted)), ("Bundle ID", app.id)]
             .compactMap { fact in fact.1.flatMap { $0.isEmpty ? nil : (fact.0, $0) } }
+    }
+
+    /// What Apple says about the original app. The one from the source can be older or changed.
+    private func appStore(_ entry: AppStoreEntry) -> some View {
+        card("In the App Store") {
+            // Otherwise it is already in the card for the description.
+            if description != nil, let text = entry.description, !text.trimmed.isEmpty {
+                LongText(text: text)
+                Divider()
+            }
+            let facts = [("Name", entry.name), ("Developer", entry.developer), ("Version", entry.version),
+                         ("Updated", entry.updatedDate?.formatted(date: .long, time: .omitted)), ("Price", entry.price),
+                         ("Minimum iOS", entry.minimumOS)]
+                .compactMap { fact in fact.1.map { (fact.0, $0) } }
+            ForEach(facts, id: \.0) { fact in
+                LabeledContent(fact.0) { Text(fact.1).textSelection(.enabled) }
+                Divider()
+            }
+            if let url = entry.pageURL { Link("View in App Store", destination: url) }
+        }
+        .transition(.opacity)
     }
 
     private func older(_ versions: [ASRepository.App.Version]) -> some View {
@@ -337,6 +386,40 @@ private struct OfferPage: View {
             VStack(alignment: .leading, spacing: 11, content: content)
                 .frame(maxWidth: .infinity, alignment: .leading).padding(16).surface()
         }
+    }
+}
+
+/// Rating, age, category and languages in a row, like in the App Store.
+private struct StoreFacts: View {
+    let entry: AppStoreEntry
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(Array(facts.enumerated()), id: \.offset) { index, fact in
+                if index > 0 { Divider().frame(height: 34) }
+                VStack(spacing: 4) {
+                    Text(fact.title).font(.callout).foregroundStyle(.secondary)
+                    Text(fact.value).font(.headline)
+                }
+                .lineLimit(1)
+                .frame(maxWidth: .infinity)
+                .accessibilityElement(children: .combine)
+            }
+        }
+    }
+
+    private var facts: [(title: String, value: String)] {
+        var facts: [(title: String, value: String)] = []
+        if let rating = entry.rating, let count = entry.ratingCount, count > 0 {
+            facts.append(("\(count.formatted(.number.notation(.compactName))) Ratings", "\(rating.formatted(.number.precision(.fractionLength(1)))) ★"))
+        }
+        if let age = entry.age { facts.append(("Age", age)) }
+        if let category = entry.category { facts.append(("Category", category)) }
+        if let languages = entry.languages, !languages.isEmpty {
+            let first = languages.contains("EN") ? "EN" : languages[0]
+            facts.append(("Languages", languages.count > 1 ? "\(first) + \(languages.count - 1)" : first))
+        }
+        return facts
     }
 }
 
@@ -384,6 +467,13 @@ private struct LongText: View {
 
 private struct Screenshots: View {
     let urls: [URL]
+    /// Whether there is more on each side.
+    @State private var hidden = Hidden()
+
+    private nonisolated struct Hidden: Equatable {
+        var leading = false
+        var trailing = false
+    }
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
@@ -391,8 +481,19 @@ private struct Screenshots: View {
                 ForEach(Array(urls.enumerated()), id: \.offset) { _, url in Picture(url: url, pixels: 1000) { $0.resizable().scaledToFit() } }
             }
         }
-        .scrollClipDisabled()
+        .onScrollGeometryChange(for: Hidden.self) { row in
+            Hidden(leading: row.visibleRect.minX > 1, trailing: row.visibleRect.maxX < row.contentSize.width - 1)
+        } action: { hidden = $1 }
         .frame(height: 360)
+        // Ends with the cards below it, instead of being cut off by the sidebar.
+        .mask {
+            HStack(spacing: 0) {
+                LinearGradient(colors: [.black.opacity(hidden.leading ? 0 : 1), .black], startPoint: .leading, endPoint: .trailing).frame(width: 28)
+                Color.black
+                LinearGradient(colors: [.black, .black.opacity(hidden.trailing ? 0 : 1)], startPoint: .leading, endPoint: .trailing).frame(width: 28)
+            }
+            .animation(.smooth(duration: 0.2), value: hidden)
+        }
     }
 }
 

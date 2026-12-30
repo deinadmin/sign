@@ -103,11 +103,11 @@ struct AppStoreDownloadItemRow: View {
     var body: some View {
         SymbolRow(
             symbol: download.unpackageProgress > 0 ? "doc.zipper" : "arrow.down",
-            title: download.fileName,
+            title: download.name ?? download.fileName,
             detail: download.progressText
         ) {
             ProgressCircle(progress: download.overallProgress) {
-                DownloadManager.shared.cancelDownload(download)
+                DownloadManager.shared.askToCancel(download)
             }
         }
     }

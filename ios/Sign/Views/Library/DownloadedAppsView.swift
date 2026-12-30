@@ -11,9 +11,12 @@ import CoreData
 struct DownloadedAppsView: View {
 	@Binding var state: LibraryState
 	let namespace: Namespace.ID
+	/// Next to the list that is open, while the finger moves. That one has the buttons in the title bar.
+	var isPreview = false
 	/// There are no signed apps either.
 	let isLibraryEmpty: Bool
 
+	@ObservedObject private var _downloads = DownloadManager.shared
 	@State private var _isAddingCertificate = false
 
 	// MARK: Fetch
@@ -33,20 +36,29 @@ struct DownloadedAppsView: View {
 		_apps.filter { state.searchText.isEmpty || ($0.name ?? "").localizedCaseInsensitiveContains(state.searchText) }
 	}
 
+	/// They become apps of this list.
+	private var _running: [RunningActivity] {
+		_downloads.downloads
+			.filter { state.searchText.isEmpty || ($0.name ?? $0.fileName).localizedCaseInsensitiveContains(state.searchText) }
+			.map(RunningActivity.download)
+	}
+
 	// MARK: Body
 	var body: some View {
 		Group {
-			if _apps.isEmpty {
+			if _apps.isEmpty, _downloads.downloads.isEmpty {
 				_empty
 			} else {
 				_list
 			}
 		}
 		.toolbar {
-			SelectionToolbar(state: $state, isEmpty: _apps.isEmpty, title: .localized("Sign")) {
-				state.bulkSigning = BulkSelection(apps: _apps.filter { state.selected.contains($0.uuid ?? "") })
-			} delete: {
-				for app in _apps where state.selected.contains(app.uuid ?? "") { Storage.shared.deleteApp(for: app) }
+			if !isPreview {
+				SelectionToolbar(state: $state, isEmpty: _apps.isEmpty, title: .localized("Sign")) {
+					state.bulkSigning = BulkSelection(apps: _apps.filter { state.selected.contains($0.uuid ?? "") })
+				} delete: {
+					for app in _apps where state.selected.contains(app.uuid ?? "") { Storage.shared.deleteApp(for: app) }
+				}
 			}
 		}
 		.sheet(isPresented: $_isAddingCertificate) { CertificatesAddView() }
@@ -100,7 +112,14 @@ extension DownloadedAppsView {
 // MARK: - Extension: View (Apps)
 extension DownloadedAppsView {
 	private var _list: some View {
-		AppCollection(apps: _found, state: $state, notice: _certificates.isEmpty ? _certificatePrompt : nil, row: _row)
+		AppCollection(
+			apps: _found,
+			state: $state,
+			notice: _certificates.isEmpty ? _certificatePrompt : nil,
+			running: _running,
+			row: _row
+		)
+		.animation(.smooth, value: _downloads.downloads.map(\.id))
 	}
 
 	private func _row(_ app: Imported) -> some View {
@@ -113,11 +132,6 @@ extension DownloadedAppsView {
 				.accessibilityLabel(Text(verbatim: .localized("Sign %@", arguments: app.name ?? "")))
 		}
 		.compatMatchedTransitionSource(id: app.uuid ?? "", ns: namespace)
-		.swipeActions {
-			if !state.editMode.isEditing {
-				Button(.localized("Delete"), systemImage: "trash") { state.sheets.deleting = AnyApp(base: app) }.tint(.red)
-			}
-		}
 		.actionMenu {
 			if !state.editMode.isEditing { _actions(for: app) }
 		}
@@ -138,6 +152,6 @@ extension DownloadedAppsView {
 			state.sheets.install = AnyApp(base: app)
 		}
 		Divider()
-		DeleteButton(title: .localized("Delete…")) { state.sheets.deleting = AnyApp(base: app) }
+		DeleteButton { state.sheets.deleting = AnyApp(base: app) }
 	}
 }

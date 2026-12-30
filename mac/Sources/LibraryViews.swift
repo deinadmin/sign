@@ -50,7 +50,7 @@ struct CertificatesView: View {
                 MoreMenu {
                     Button("Check Status Again", systemImage: "arrow.clockwise") { store.checkTrust(identity) }
                     Button("Show in Finder", systemImage: "folder") { store.reveal(identity.path) }
-                    Button("Move to Trash…", systemImage: "trash", role: .destructive) {
+                    Button("Move to Trash", systemImage: "trash", role: .destructive) {
                         deleting = .init(id: identity.id, name: identity.owner)
                     }
                 }
@@ -101,7 +101,7 @@ private struct IncompleteSection: View {
                 Spacer()
                 MoreMenu {
                     Button("Show in Finder", systemImage: "folder") { store.reveal(key.path) }
-                    Button("Move to Trash…", systemImage: "trash", role: .destructive, action: delete)
+                    Button("Move to Trash", systemImage: "trash", role: .destructive, action: delete)
                 }
             }
             .padding(.vertical, 4)
@@ -154,7 +154,7 @@ struct TweaksView: View {
                                 Spacer()
                                 MoreMenu {
                                     Button("Show in Finder", systemImage: "folder") { store.reveal(tweak.path) }
-                                    Button("Move to Trash…", systemImage: "trash", role: .destructive) { deleting = tweak }
+                                    Button("Move to Trash", systemImage: "trash", role: .destructive) { deleting = tweak }
                                 }
                             }
                             .padding(.vertical, 4)

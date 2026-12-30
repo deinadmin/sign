@@ -3,6 +3,7 @@
 Run: /usr/bin/python3 -m unittest discover -s tests
 Signing uses the first usable certificate in the project, or is skipped.
 """
+import json
 import os
 import plistlib
 import shutil
@@ -170,6 +171,39 @@ class Core(unittest.TestCase):
         self.assertIsNone(core.check_field("appearance", "Light"))
         self.assertIsNotNone(core.check_field("appearance", "Blue"))
 
+    def test_mark(self):
+        folder = self.unpacked()
+        opt = ipa.Options(ipa.App(self.ipa))
+        opt.no_url_schemes = True
+        for slot in (3, 49):  # signing again replaces the old one
+            opt.mark = {"id": "com.demo.app", "version": "1.0", "slot": slot, "other": 1, "name": 5}
+            ipa.modify(folder, ipa.App(self.ipa), opt, self.tmp)
+        with open(folder + "/Info.plist", "rb") as f:
+            d = plistlib.load(f)
+        self.assertEqual(d["SignMark"], {"id": "com.demo.app", "version": "1.0", "slot": 49})
+        self.assertEqual([t["CFBundleURLSchemes"] for t in d["CFBundleURLTypes"]], [["signapp-49"]])
+        path = os.path.join(self.tmp, "Marked.ipa")
+        root = os.path.dirname(folder)
+        subprocess.run(["/usr/bin/zip", "-qry", path, "Payload"], cwd=os.path.dirname(root), check=True)
+        self.assertEqual(ipa.App(path).mark["slot"], 49)
+        self.assertIsNone(ipa.App(self.ipa).mark)
+
+    def test_device_apps(self):
+        rows = [{"bundleIdentifier": "a.b", "name": "B", "version": "1.2", "bundleVersion": "34", "builtByDeveloper": True},
+                {"bundleIdentifier": "a.c", "bundleVersion": "7"}, {"bundleIdentifier": "a.d", "appClip": True},
+                {"bundleIdentifier": "com.apple.mobilesafari"}, {"name": "no ID"}]
+
+        def run(cmd, **_):
+            with open(cmd[cmd.index("--json-output") + 1], "w") as f:
+                json.dump({"result": {"apps": rows}}, f)
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+        with mock.patch.object(devices.subprocess, "run", run):
+            self.assertEqual(devices.apps("X"), [{"id": "a.b", "name": "B", "version": "1.2", "build": "34", "developer": True},
+                                                 {"id": "a.c", "name": "a.c", "version": "7", "build": "7", "developer": False}])
+        failed = subprocess.CompletedProcess([], 1, "", "ERROR: not connected")
+        with mock.patch.object(devices.subprocess, "run", return_value=failed), self.assertRaises(paths.SignError):
+            devices.apps("X")
+
     def test_contents_and_removal(self):
         folder = self.unpacked()
         fw = os.path.join(folder, "Frameworks")
@@ -283,6 +317,7 @@ class Core(unittest.TestCase):
         with mock.patch.object(ipa, "SIGNED", self.tmp):
             folder, output, _ = core.build(app, opt, usable[0], self.tmp, lambda s: None)
         self.assertFalse(os.path.exists(folder + "/embedded.mobileprovision"))
+        self.assertFalse(os.path.exists(folder + "/PlugIns/Share.appex/embedded.mobileprovision"))
         self.assertIsNone(ipa.App(output).profile)
         self.assertTrue(ipa.App(output).installable)
         r = subprocess.run(["codesign", "--verify", "--deep", "--strict", folder], capture_output=True, text=True)
@@ -310,9 +345,13 @@ class Core(unittest.TestCase):
         r = subprocess.run(["codesign", "-dvv", "--entitlements", "-", "--xml", folder], capture_output=True)
         self.assertIn(b"Identifier=com.demo.other", r.stderr)
         self.assertEqual(plistlib.loads(r.stdout)["application-identifier"], usable[0].profile.app_id)
+        with open(usable[0].profile.path, "rb") as f, open(folder + "/PlugIns/Share.appex/embedded.mobileprovision", "rb") as g:
+            self.assertEqual(f.read(), g.read())
 
     def test_companion(self):
         usable = [i for i in certs.Library().identities if not i.problem]
+        vpn = "com.apple.developer.networking.networkextension"
+        usable.sort(key=lambda i: "packet-tunnel-provider" not in i.profile.entitlements.get(vpn, []))
         if not usable or not os.path.isfile(os.path.join(paths.BASE, "ios", "build", "Sign.ipa")):
             self.skipTest("no certificate in the project, or make ios has not run")
         with mock.patch.object(core, "SUPPORT", self.tmp):
@@ -322,6 +361,13 @@ class Core(unittest.TestCase):
         r = subprocess.run(["codesign", "--verify", "--deep", "--strict", "-vv", ipa.find_app(check)], capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(ipa.App(path).bundle_id, "local.sign.ios")
+        # The app and its VPN extension need the same permission.
+        app = ipa.find_app(check)
+        tunnel = os.path.join(app, "PlugIns", "Tunnel.appex")
+        self.assertTrue(os.path.isfile(os.path.join(tunnel, "embedded.mobileprovision")))
+        for target in (app, tunnel):
+            r = subprocess.run(["codesign", "-d", "--entitlements", "-", "--xml", target], capture_output=True)
+            self.assertEqual(plistlib.loads(r.stdout).get(vpn), usable[0].profile.entitlements.get(vpn))
 
     def test_unsafe_zip(self):
         for name in ("Payload/../../evil", "Payload/A.app/../../../evil"):

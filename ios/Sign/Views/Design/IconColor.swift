@@ -71,6 +71,7 @@ enum AppIcons {
 	private static let _images = NSCache<NSString, UIImage>()
 
 	static func image(for app: AppInfoPresentable) -> UIImage? {
+		if let copy = app as? InstallCopy { return copy.image }
 		guard let uuid = app.uuid else { return nil }
 		let key = "\(app.isSigned)-\(uuid)" as NSString
 		if let image = _images.object(forKey: key) { return image }

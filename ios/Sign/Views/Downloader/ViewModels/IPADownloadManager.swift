@@ -9,6 +9,9 @@ import SwiftUI
 import WebKit
 
 class IPADownloadManager: NSObject, ObservableObject {
+    /// One for the whole app, so that the downloads are visible everywhere and go on after their page is closed.
+    static let shared = IPADownloadManager()
+
     @Published var downloadItems: [DownloadItem] = []
     
     var activeItems: [DownloadItem] {
@@ -22,7 +25,7 @@ class IPADownloadManager: NSObject, ObservableObject {
     private var urlSession: URLSession!
     private var activeDownloads: [Int: String] = [:] // taskIdentifier -> downloadItem.id
     
-    override init() {
+    private override init() {
         super.init()
         setupURLSession()
         loadDownloadedIPAs()
@@ -33,7 +36,7 @@ class IPADownloadManager: NSObject, ObservableObject {
         config.timeoutIntervalForRequest = 30
         config.timeoutIntervalForResource = 300 // 5 minutes
         config.waitsForConnectivity = true
-        urlSession = URLSession(configuration: config, delegate: self, delegateQueue: nil)
+        urlSession = URLSession(configuration: config, delegate: self, delegateQueue: .main) // like the list of items
     }
 
     func isIPAFile(_ url: URL) -> Bool {
@@ -111,7 +114,13 @@ class IPADownloadManager: NSObject, ObservableObject {
     }
     
     
-    func cancelDownload(_ item: DownloadItem) {
+    /// Asks first.
+    @MainActor
+    func askToCancel(_ item: DownloadItem) {
+        StopDownloadAlert.show(for: item.id.uuidString, name: item.title) { self._cancel(item) }
+    }
+
+    private func _cancel(_ item: DownloadItem) {
         urlSession.getAllTasks { tasks in
             if let task = tasks.first(where: { task in
                 self.activeDownloads[task.taskIdentifier] == item.id.uuidString
@@ -189,6 +198,7 @@ extension IPADownloadManager: URLSessionDownloadDelegate {
               let index = downloadItems.firstIndex(where: { $0.id.uuidString == downloadItemId }) else { return }
         
         let item = downloadItems[index]
+        MainActor.assumeIsolated { StopDownloadAlert.close(for: downloadItemId) }
         
         do {
             if fileManager.fileExists(atPath: item.localPath.path) {
@@ -196,56 +206,36 @@ extension IPADownloadManager: URLSessionDownloadDelegate {
             }
             try fileManager.moveItem(at: location, to: item.localPath)
             
-            DispatchQueue.main.async { [weak self] in
-                guard let self = self else { return }
-                
-                var updatedItem = item
-                updatedItem.isFinished = true
-                updatedItem.progress = 1.0
-                if let fileSize = try? FileManager.default.attributesOfItem(atPath: item.localPath.path)[.size] as? Int64 {
-                    updatedItem.totalBytes = fileSize
-                    updatedItem.bytesDownloaded = fileSize
-                }
-                
-                if index < self.downloadItems.count {
-                    self.downloadItems[index] = updatedItem
-                }
-                self.activeDownloads.removeValue(forKey: downloadTask.taskIdentifier)
+            var updatedItem = item
+            updatedItem.isFinished = true
+            updatedItem.progress = 1.0
+            if let fileSize = try? fileManager.attributesOfItem(atPath: item.localPath.path)[.size] as? Int64 {
+                updatedItem.totalBytes = fileSize
+                updatedItem.bytesDownloaded = fileSize
             }
+            downloadItems[index] = updatedItem
         } catch {
             print("Error saving downloaded file: \(error)")
-            DispatchQueue.main.async { [weak self] in
-                self?.downloadItems.remove(at: index)
-                self?.activeDownloads.removeValue(forKey: downloadTask.taskIdentifier)
-            }
+            downloadItems.remove(at: index)
         }
+        activeDownloads.removeValue(forKey: downloadTask.taskIdentifier)
     }
     
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64, totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
         guard let downloadItemId = activeDownloads[downloadTask.taskIdentifier],
               let index = downloadItems.firstIndex(where: { $0.id.uuidString == downloadItemId }) else { return }
         
-        let progress = totalBytesExpectedToWrite > 0 ? Double(totalBytesWritten) / Double(totalBytesExpectedToWrite) : 0
-        
-        DispatchQueue.main.async { [weak self] in
-            guard let self = self, index < self.downloadItems.count else { return }
-            var item = self.downloadItems[index]
-            item.progress = progress
-            item.bytesDownloaded = totalBytesWritten
-            item.totalBytes = totalBytesExpectedToWrite
-            self.downloadItems[index] = item
-        }
+        var item = downloadItems[index]
+        item.progress = totalBytesExpectedToWrite > 0 ? Double(totalBytesWritten) / Double(totalBytesExpectedToWrite) : 0
+        item.bytesDownloaded = totalBytesWritten
+        item.totalBytes = totalBytesExpectedToWrite
+        downloadItems[index] = item
     }
     
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        if let error = error {
-            guard let downloadItemId = activeDownloads[task.taskIdentifier],
-                  let index = downloadItems.firstIndex(where: { $0.id.uuidString == downloadItemId }) else { return }
-            
-            DispatchQueue.main.async { [weak self] in
-                self?.downloadItems.remove(at: index)
-                self?.activeDownloads.removeValue(forKey: task.taskIdentifier)
-            }
+        if error != nil, let downloadItemId = activeDownloads[task.taskIdentifier] {
+            downloadItems.removeAll { $0.id.uuidString == downloadItemId }
+            MainActor.assumeIsolated { StopDownloadAlert.close(for: downloadItemId) }
         }
         activeDownloads.removeValue(forKey: task.taskIdentifier)
     }

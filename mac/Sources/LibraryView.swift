@@ -181,7 +181,7 @@ struct LibraryView: View {
         Button("Get Info", systemImage: "info.circle") { info = app }
         Button("Show in Finder", systemImage: "folder") { store.reveal(app.path) }
         Divider()
-        Button("Move to Trash…", systemImage: "trash", role: .destructive) { deleting = [app] }
+        Button("Move to Trash", systemImage: "trash", role: .destructive) { deleting = [app] }
     }
 
     /// Problems with the certificate are more important than the date.
@@ -200,8 +200,7 @@ struct LibraryView: View {
             ToolbarItem(placement: .principal) {
                 Picker("Library", selection: Bindable(store).shelf) {
                     ForEach(Shelf.allCases, id: \.self) { shelf in
-                        let count = shelf == .imported ? store.importedApps.count : store.signedApps.count
-                        Text(count > 0 ? "\(shelf.title) (\(count))" : shelf.title).tag(shelf)
+                        Text(shelf.title).tag(shelf)
                     }
                 }
                 .pickerStyle(.segmented)

@@ -9,6 +9,7 @@ import Foundation
 import Zsign
 import UIKit
 import OSLog
+import SignSync
 
 final class SigningHandler: NSObject {
 	private let _fileManager = FileManager.default
@@ -67,6 +68,7 @@ final class SigningHandler: NSObject {
 			throw SigningFileHandlerError.infoPlistNotFound
 		}
 		
+		await _mark(infoDictionary)
 		try await _modifyDict(using: infoDictionary, with: _options, to: movedAppPath)
 		
 		if let icon = appIcon {
@@ -153,6 +155,10 @@ final class SigningHandler: NSObject {
 		
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             let bundle = Bundle(url: appUrl)
+            if let id = bundle?.bundleIdentifier {
+                let recipe = InstalledApps.Recipe(options: _options, icon: appIcon?.pngData())
+                Task { @MainActor in InstalledApps.shared.remember(recipe, for: id) }
+            }
 
             Storage.shared.addSigned(
                 uuid: _uuid,
@@ -179,6 +185,22 @@ final class SigningHandler: NSObject {
 }
 
 extension SigningHandler {
+	/// Writes down where the app comes from, to find it and its updates once it is installed.
+	private func _mark(_ info: NSMutableDictionary) async {
+		if _options.removeURLScheme { info.removeObject(forKey: "CFBundleURLTypes") }
+		let original = info["CFBundleIdentifier"] as? String ?? ""
+		var mark = AppMark.of(_app) ?? AppMark()
+		if mark.id == nil {
+			// Apps that were signed before Sign wrote this down.
+			let suffix = "." + _options.ppqString
+			mark.id = _app.isSigned && original.hasSuffix(suffix) ? String(original.dropLast(suffix.count)) : original
+		}
+		mark.version = mark.version ?? info["CFBundleShortVersionString"] as? String
+		mark.team = await MainActor.run { appCertificate.flatMap { CertificateTrust.shared.profile(of: $0)?.TeamIdentifier.first } }
+		mark.slot = await InstalledApps.shared.slot(for: _options.appIdentifier ?? original)
+		mark.write(to: info)
+	}
+
 	private func _modifyDict(using infoDictionary: NSMutableDictionary, with options: Options, to app: URL) async throws {
 		if options.fileSharing { infoDictionary.setObject(true, forKey: "UISupportsDocumentBrowser" as NSCopying) }
 		if options.itunesFileSharing { infoDictionary.setObject(true, forKey: "UIFileSharingEnabled" as NSCopying) }
@@ -186,7 +208,6 @@ extension SigningHandler {
 		if options.gameMode { infoDictionary.setObject(true, forKey: "GCSupportsGameMode" as NSCopying)}
 		if options.ipadFullscreen { infoDictionary.setObject(true, forKey: "UIRequiresFullScreen" as NSCopying) }
 		if options.removeSupportedDevices { infoDictionary.removeObject(forKey: "UISupportedDevices") }
-		if options.removeURLScheme { infoDictionary.removeObject(forKey: "CFBundleURLTypes") }
 		if options.experiment_supportLiquidGlass {infoDictionary.removeObject(forKey: "UIDesignRequiresCompatibility") }
 		if options.experiment_disableLiquidGlass { infoDictionary.setObject(true, forKey: "UIDesignRequiresCompatibility" as NSCopying) }	
 		
@@ -293,6 +314,19 @@ extension SigningHandler {
 	private func _removeProvisioning(for app: URL) async throws {
 		let provisioningFilePath = app.appendingPathComponent("embedded.mobileprovision")
 		try _fileManager.removeFileIfNeeded(at: provisioningFilePath)
+
+		// Zsign only adds the profile to the app itself. Without it, iOS may not start extensions that need special
+		// permissions, such as a VPN.
+		let profile = _options.onlyModify || _options.doAdhocSigning || _options.removeProvisioning
+			? nil : appCertificate.flatMap { Storage.shared.getFile(.provision, from: $0) }
+		for folder in ["PlugIns", "Extensions"] {
+			let items = try? _fileManager.contentsOfDirectory(at: app.appendingPathComponent(folder), includingPropertiesForKeys: nil)
+			for item in items ?? [] where item.pathExtension == "appex" {
+				let target = item.appendingPathComponent("embedded.mobileprovision")
+				try _fileManager.removeFileIfNeeded(at: target)
+				if let profile { try _fileManager.copyItem(at: profile, to: target) }
+			}
+		}
 	}
 	
 	private func _inject(for app: URL, with tweaks: [URL], with options: Options) async throws {

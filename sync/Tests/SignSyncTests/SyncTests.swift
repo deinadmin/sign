@@ -122,6 +122,47 @@ final class MergeTests: XCTestCase {
 }
 
 /// Needs the Worker: `make test-sync` starts it on this Mac.
+final class InstalledTests: XCTestCase {
+    private func app(_ id: String, _ version: String = "1", at time: Double) -> Installation {
+        .init(id: id, name: id, version: version, date: Date(timeIntervalSince1970: time))
+    }
+    private func look(_ time: Double, _ apps: [Installation], _ listed: [Installation]) -> Sighting {
+        .init(date: Date(timeIntervalSince1970: time), apps: apps, present: Set(apps.map(\.id)), listed: listed)
+    }
+
+    func testGone() {
+        // An app that was installed after the Mac looked is not gone.
+        XCTAssertEqual(look(10, [app("a", at: 0)], [app("a", at: 1), app("b", at: 2), app("c", at: 11)]).gone, ["b"])
+    }
+
+    func testNews() {
+        let one = look(10, [app("a", at: 0)], [])
+        XCTAssertFalse(one.isOutdated(by: look(20, [app("a", at: 5)], []), listed: []))
+        XCTAssertTrue(one.isOutdated(by: look(20, [app("a", "2", at: 0)], []), listed: []))
+        XCTAssertTrue(one.isOutdated(by: look(20, [], []), listed: []))
+        let listed = [app("b", at: 5)], two = look(20, [app("a", at: 0)], listed)
+        XCTAssertTrue(one.isOutdated(by: two, listed: listed))
+        XCTAssertFalse(two.isOutdated(by: look(30, [app("a", at: 0)], listed), listed: listed))
+        // Installed and deleted again.
+        let again = [app("b", at: 25)]
+        XCTAssertTrue(two.isOutdated(by: look(30, [app("a", at: 0)], again), listed: again))
+    }
+
+    func testSlots() {
+        XCTAssertEqual([Slots.free([], for: .phone), Slots.free([0, 1], for: .phone), Slots.free([23], for: .mac)], [0, 2, 22])
+        XCTAssertNil(Slots.free(Set(Slots.all), for: .mac))
+        XCTAssertEqual(Slots.scheme(7), "signapp-07")
+    }
+
+    /// Files of older versions do not have the new parts.
+    func testOldDocument() throws {
+        let document = try Document(Data(#"{"format":1,"entries":{}}"#.utf8))
+        XCTAssertNil(document.installed)
+        XCTAssertNil(document.sighting)
+        XCTAssertNil(document.pairingFile)
+    }
+}
+
 final class MailboxTests: XCTestCase {
     private var server: URL!
     private let secret = Data(repeating: 1, count: 32)
@@ -288,6 +329,54 @@ final class MailboxTests: XCTestCase {
         try await syncMac(.ask, [box, second])
         report = try await syncPhone()
         XCTAssertEqual(report.udids, [box.id: "A"])
+    }
+
+    func testInstalledApps() async throws {
+        let second = Mailbox(server: server, id: Mailbox.newID(), secret: secret), day = Date(timeIntervalSince1970: 1_800_000_000.123)
+        let app = Installation(id: "a.b", name: "A", version: "1", date: day, mark: .init(id: "a", source: "s", slot: 3), choice: "")
+        let seen = Sighting(date: day, apps: [app], gone: ["x"])
+        await mac.add(source("s"))
+        func syncApps(_ sightings: [Mailbox.ID: Sighting]) async throws -> Report {
+            try await Sync.run(&a, boxes: [box, second], role: .mac, place: mac, sightings: sightings)
+        }
+        _ = try await syncApps([:])
+        var report = try await Sync.run(&b, boxes: [box], role: .phone, place: phone, installed: [app])
+        XCTAssertNil(report.sightings[box.id])
+        // Every box only has the apps of its own iPhone.
+        report = try await syncApps([box.id: seen])
+        XCTAssertEqual(report.installed, [box.id: [app]])
+        report = try await Sync.run(&b, boxes: [box], role: .phone, place: phone, installed: [app])
+        XCTAssertEqual(report.sightings, [box.id: seen])
+        // Then it is quiet.
+        let versions = a.versions
+        _ = try await syncApps([box.id: seen])
+        _ = try await Sync.run(&b, boxes: [box], role: .phone, place: phone, installed: [app])
+        _ = try await syncApps([box.id: seen])
+        XCTAssertEqual(a.versions, versions)
+        // An empty list is news as well, and both stay when the other one writes.
+        _ = try await Sync.run(&b, boxes: [box], role: .phone, place: phone, installed: [])
+        await mac.add(source("m"))
+        report = try await syncApps([:])
+        XCTAssertEqual(report.installed, [box.id: []])
+        XCTAssertEqual(report.sightings, [box.id: seen])
+    }
+
+    /// The pairing file only gets to the iPhone it belongs to, and stays there when the Mac no longer has it.
+    func testPairingFile() async throws {
+        let second = Mailbox(server: server, id: Mailbox.newID(), secret: secret), file = Data("secret".utf8)
+        await mac.add(source("s"))
+        _ = try await Sync.run(&a, boxes: [box, second], role: .mac, place: mac)
+        var report = try await Sync.run(&b, boxes: [box], role: .phone, place: phone)
+        XCTAssertEqual(report.pairingFiles, [:])
+        report = try await Sync.run(&a, boxes: [box, second], role: .mac, place: mac, pairingFiles: [box.id: file])
+        XCTAssertEqual(report.pairingFiles, [box.id: file])
+        await phone.add(source("p"))
+        report = try await Sync.run(&b, boxes: [box], role: .phone, place: phone)
+        XCTAssertEqual(report.pairingFiles, [box.id: file])
+        report = try await Sync.run(&a, boxes: [box, second], role: .mac, place: mac)
+        XCTAssertEqual(report.pairingFiles, [box.id: file])
+        // It is not in the file a device keeps.
+        XCTAssertFalse(String(decoding: try JSONEncoder().encode(b), as: UTF8.self).contains(file.base64EncodedString()))
     }
 
     func testBothAtOnce() async throws {

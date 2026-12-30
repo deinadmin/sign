@@ -46,8 +46,9 @@ final class DownloadActivities {
 	/// Call this when the app starts: removes what is left if Sign was closed during a download.
 	@MainActor func prepare() {
 		CancelDownloadIntent.cancel = { id in
-			guard let download = DownloadManager.shared.downloads.first(where: { $0.id.md5 == id }) else { return }
-			DownloadManager.shared.cancelDownload(download)
+			guard let download = DownloadManager.shared.downloads.first(where: { $0.id.md5 == id }) else { return false }
+			DownloadManager.shared.askToCancel(download)
+			return true
 		}
 		let old = Activity<DownloadAttributes>.activities
 		Task {

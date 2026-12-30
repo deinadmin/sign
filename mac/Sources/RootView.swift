@@ -21,16 +21,20 @@ struct RootView: View {
 
     private var window: some View {
         NavigationSplitView {
-            List(selection: Binding(get: { store.pane }, set: { store.pane = $0 ?? store.pane })) {
+            List(selection: selection) {
                 Section {
                     ForEach(Pane.allCases) { pane in
                         Label { Text(pane.title) } icon: { Image(systemName: pane.symbol).foregroundStyle(accent) }
                             .background { GraySelection() }
-                            .tag(pane)
+                            .tag(Place.pane(pane))
                     }
                 }
                 Section("Devices") {
-                    ForEach(entries) { SidebarDevice(entry: $0) }
+                    ForEach(store.deviceEntries) { entry in
+                        SidebarDevice(entry: entry, updates: store.inventory.updates(on: entry))
+                            .background { GraySelection() }
+                            .tag(Place.device(entry.id))
+                    }
                     if !store.canInstallDirectly {
                         Text("Needs Xcode").font(.callout).foregroundStyle(.tertiary)
                             .help("Apps can still be installed with the QR code.")
@@ -82,32 +86,45 @@ struct RootView: View {
         .onChange(of: scenePhase) { if scenePhase == .active, !store.serviceStopped { store.reload() } }
     }
 
-    /// Every device once. Paired ones that are also reachable for installing come first, then the other paired ones.
-    private var entries: [SidebarDevice.Entry] {
-        var known: Set<Device.ID> = []
-        let phones = store.sync.phones.map { phone in
-            let device = phone.device(in: store.devices.filter { !known.contains($0.id) })
-            if let device { known.insert(device.id) }
-            return SidebarDevice.Entry(device: device, phone: phone)
+    /// What can be selected in the sidebar.
+    private enum Place: Hashable {
+        case pane(Pane), device(DeviceEntry.ID)
+    }
+
+    private var selection: Binding<Place?> {
+        Binding {
+            store.openDevice.map { .device($0.id) } ?? .pane(store.pane)
+        } set: { place in
+            switch place {
+            case .pane(let pane): store.pane = pane
+            case .device(let id): store.device = id
+            case nil: break
+            }
         }
-        let others = store.devices.filter { !known.contains($0.id) }.map { SidebarDevice.Entry(device: $0, phone: nil) }
-        return phones.filter(\.isOnline) + phones.filter { !$0.isOnline } + others.filter(\.isOnline) + others.filter { !$0.isOnline }
     }
 
     @ViewBuilder private var detail: some View {
-        switch store.pane {
-        case .library: SignView(phase: store.phase).transition(.opacity)
-        case .store: StoreView(catalog: store.catalog).page()
-        case .certificates: CertificatesView().page()
-        case .tweaks: TweaksView().page()
+        if let entry = store.openDevice {
+            DeviceView(entry: entry).id(entry.id).page()
+        } else {
+            switch store.pane {
+            case .library: SignView(phase: store.phase).transition(.opacity)
+            case .store: StoreView(catalog: store.catalog).page()
+            case .certificates: CertificatesView().page()
+            case .tweaks: TweaksView().page()
+            }
         }
     }
 
     /// Changes when the detail column shows another screen.
-    private var page: String { store.pane == .library ? "library \(store.phase.key)" : store.pane.rawValue }
+    private var page: String {
+        if let entry = store.openDevice { return "device \(entry.id)" }
+        return store.pane == .library ? "library \(store.phase.key)" : store.pane.rawValue
+    }
 
     /// Changes when `glow` shows another icon.
     private var glowSource: String? {
+        if store.openDevice != nil { return nil }
         if store.pane == .store { return store.catalog.glow?.id }
         guard store.pane == .library else { return nil }
         return switch store.phase {
@@ -118,6 +135,7 @@ struct RootView: View {
     }
 
     private var glow: NSImage? {
+        if store.openDevice != nil { return nil }
         if store.pane == .store { return store.catalog.glow?.image }
         guard store.pane == .library else { return nil }
         return switch store.phase {

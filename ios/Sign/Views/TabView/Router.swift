@@ -60,7 +60,16 @@ final class Router: ObservableObject {
 	/// The part of the library that is open.
 	@Published var shelf: Shelf = .downloaded
 	/// An app from the store that is being signed.
-	@Published var signing: AnyApp?
+	@Published var signing: AnyApp? {
+		// Only one of them can be open.
+		didSet { if signing != nil { isShowingDownloads = false } }
+	}
+	/// Several updates that are being signed.
+	@Published var updating: AppUpdates? {
+		didSet { if updating != nil { isShowingDownloads = false } }
+	}
+	/// The sheet with everything that is being downloaded.
+	@Published var isShowingDownloads = false
 
 	private init() {}
 

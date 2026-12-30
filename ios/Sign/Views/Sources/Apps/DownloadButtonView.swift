@@ -21,6 +21,8 @@ struct DownloadButtonView: View {
 
 	let app: ASRepository.App
 	var place = Place.row
+	/// The app is installed in an older version. What the button does instead of only loading or signing it.
+	var update: (() -> Void)?
 	@Environment(\.accent) private var accent
 	@ObservedObject private var downloadManager = DownloadManager.shared
 	@ObservedObject private var _library = StoreLibrary.shared
@@ -30,7 +32,7 @@ struct DownloadButtonView: View {
 
 	private var _current: Download? { downloadManager.getDownload(by: app.currentUniqueId) }
 	/// The current version, if it is already in Sign.
-	private var _downloaded: Imported? { app.origin().flatMap { _library.apps[$0] } }
+	private var _downloaded: Imported? { _library.downloaded(app) }
 	private var _height: CGFloat {
 		switch place {
 		case .row: 34
@@ -69,7 +71,7 @@ struct DownloadButtonView: View {
 		}
 		.buttonStyle(StillButtonStyle())
 		.disabled(isLoading ? !ProgressRing.canCancel(downloadProgress) : !isAvailable)
-		.accessibilityLabel(Text(verbatim: isLoading ? .localized("Cancel") : .localized(isDownloaded ? "Sign %@" : "Get %@", arguments: app.currentName)))
+		.accessibilityLabel(Text(verbatim: isLoading ? .localized("Cancel") : .localized(update != nil ? "Update %@" : isDownloaded ? "Sign %@" : "Get %@", arguments: app.currentName)))
 		.accessibilityValue(Text(verbatim: isLoading ? downloadProgress.formatted(.percent.precision(.fractionLength(0))) : ""))
 		.onAppear(perform: setupObserver)
 		.onDisappear { cancellable?.cancel() }
@@ -81,7 +83,7 @@ struct DownloadButtonView: View {
 	}
 
 	private func _label(_ isDownloaded: Bool) -> some View {
-		Text(isDownloaded ? .localized("Sign") : .localized("Get"))
+		Text(update != nil ? .localized("Update") : isDownloaded ? .localized("Sign") : .localized("Get"))
 			.fontWeight(.semibold)
 			.fixedSize()
 			.padding(.horizontal, place == .bar ? 16 : 14)
@@ -90,7 +92,9 @@ struct DownloadButtonView: View {
 
 	private func _tapped() {
 		if let current = _current {
-			downloadManager.cancelDownload(current)
+			downloadManager.askToCancel(current)
+		} else if let update {
+			update()
 		} else if let app = _downloaded {
 			Router.shared.signing = AnyApp(base: app)
 		} else {
@@ -118,5 +122,45 @@ struct DownloadButtonView: View {
 		cancellable = publisher.receive(on: DispatchQueue.main).sink { _, _ in
 			withAnimation(.smooth) { downloadProgress = download.overallProgress }
 		}
+	}
+}
+
+/// Deletes the loaded file of an app. Only there while the app is ready to be signed.
+struct DeleteDownloadButton: View {
+	let app: ASRepository.App
+	@ObservedObject private var _library = StoreLibrary.shared
+	
+	var body: some View {
+		if _library.downloaded(app) != nil {
+			DeleteButton { _library.askToDelete(app) }
+		}
+	}
+}
+
+/// The main button of the page. Next to it are more actions, once the app is ready to be signed.
+struct DownloadActionsView: View {
+	let app: ASRepository.App
+	@ObservedObject private var _library = StoreLibrary.shared
+	
+	var body: some View {
+		let isDownloaded = _library.downloaded(app) != nil
+		HStack(spacing: 10) {
+			DownloadButtonView(app: app, place: .page)
+			if isDownloaded {
+				Menu {
+					DeleteDownloadButton(app: app)
+				} label: {
+					Label(.localized("More"), systemImage: "ellipsis")
+						.labelStyle(.iconOnly)
+						.font(.body.weight(.semibold))
+						.foregroundStyle(Color.primary)
+						.frame(width: 50, height: 50)
+						.contentShape(Circle())
+				}
+				.glassCapsule()
+				.transition(.scale(scale: 0.5).combined(with: .opacity))
+			}
+		}
+		.animation(.spring(response: 0.45, dampingFraction: 0.78), value: isDownloaded)
 	}
 }

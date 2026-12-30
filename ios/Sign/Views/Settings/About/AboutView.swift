@@ -13,6 +13,8 @@ struct AboutView: View {
 	private let _credits: [CreditsModel] = [
 		.init(name: "Ksign", desc: "Nyasami", github: "Nyasami/Ksign"),
 		.init(name: "Feather", desc: "claration", github: "claration/Feather"),
+		.init(name: "LocalDevVPN (StosVPN)", desc: "SideStore Team", github: "jkcoxson/LocalDevVPN"),
+		.init(name: "idevice", desc: "Jackson Coxson", github: "jkcoxson/idevice"),
 		.init(name: "AltStore Repositories", desc: "Lakhan Lothiyi", github: "llsc12"),
 	]
 	

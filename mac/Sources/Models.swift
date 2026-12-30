@@ -1,4 +1,5 @@
 import AppKit
+import SignSync
 
 struct AppInfo: Decodable, Identifiable, Equatable {
     let path, name, bundleID, version, build, minOS: String
@@ -11,6 +12,8 @@ struct AppInfo: Decodable, Identifiable, Equatable {
     /// Only for signed apps: when the provisioning profile ends, and which one it is.
     var expires: Double?
     var profile: String?
+    /// What Sign wrote into it when it was signed.
+    var mark: AppMark?
 
     var id: String { path }
     var image: NSImage? { icon.flatMap(IconCache.image) }
@@ -59,6 +62,7 @@ struct Device: Decodable, Identifiable, Equatable {
 
 struct Identity: Decodable, Identifiable, Equatable {
     let id, name, kind, team, profileName, appID, path: String
+    let teamID: String?
     let expires: Double
     let days: Int
     let problem: String?
@@ -147,6 +151,9 @@ struct Draft {
     var entitlements: URL?
     /// Load commands, and paths inside the app.
     var removedDylibs: Set<String> = [], removedFiles: Set<String> = []
+    /// The installed app it replaces, and why Sign did not do that by itself.
+    private(set) var update: Installation?
+    var note: String?
     /// The bundle ID Sign filled in. It may be replaced as long as nobody changed it.
     private var suggestedID: String
 
@@ -160,6 +167,18 @@ struct Draft {
         guard bundleID == suggestedID else { return }
         suggestedID = defaults.bundleID(for: app, signedBy: options.needsCertificate ? identity : nil)
         bundleID = suggestedID
+    }
+
+    /// The same name and options as the installed app. With another bundle ID it would be a second app.
+    mutating func replace(_ installed: Installation, like recipe: Recipe?) {
+        (update, bundleID, suggestedID) = (installed, installed.id, "")
+        guard let recipe else { return }
+        (name, options, tweaks, noExtensions) = (recipe.name, recipe.options, Set(recipe.tweaks), recipe.noExtensions)
+        (removedDylibs, removedFiles) = (Set(recipe.removedDylibs), Set(recipe.removedFiles))
+        entitlements = recipe.entitlements.map { URL(filePath: $0) }
+        icon = recipe.iconFile.map { .inApp(.init(name: $0, file: $0, data: Data())) }
+            ?? recipe.icon.map { URL(filePath: $0) }.flatMap { $0.exists ? .file($0) : nil }
+        options.removeOriginal = false
     }
 
     var image: NSImage? { icon?.image ?? app.image }
@@ -194,6 +213,49 @@ struct Draft {
             return "Minimum iOS needs the form 16.0."
         }
         return nil
+    }
+}
+
+/// How an app was signed, so that an update looks the same.
+struct Recipe: Codable {
+    let name: String
+    let options: SigningOptions
+    let tweaks: [String]
+    let noExtensions: Bool
+    let removedDylibs, removedFiles: [String]
+    var entitlements, icon, iconFile: String?
+
+    init(_ draft: Draft) {
+        (name, options, tweaks, noExtensions) = (draft.name, draft.options, draft.tweaks.sorted(), draft.noExtensions)
+        (removedDylibs, removedFiles) = (draft.removedDylibs.sorted(), draft.removedFiles.sorted())
+        entitlements = draft.entitlements?.path
+        switch draft.icon {
+        case .file(let url): icon = url.path
+        case .inApp(let icon): iconFile = icon.file
+        case nil: break
+        }
+    }
+}
+
+/// A device in the sidebar: one that Xcode knows, a paired one, or both.
+struct DeviceEntry: Identifiable {
+    let device: Device?
+    let phone: SyncCenter.Phone?
+
+    /// The same whether it is reachable or not.
+    var id: String { phone?.udid ?? device?.id ?? phone?.id ?? "" }
+    var udid: String? { phone?.udid ?? device?.id }
+    var isOnline: Bool { device?.online == true }
+    var name: String { device?.name ?? phone?.name ?? "" }
+    var symbol: String { device?.symbol ?? (isPad ? "ipad" : "iphone") }
+    private var isPad: Bool { phone?.model?.hasPrefix("iPad") == true }
+    /// What to call it in a sentence.
+    var kind: String { symbol == "ipad" ? "iPad" : "iPhone" }
+    var notes: [String] {
+        var notes: [String] = []
+        if let device { notes += [device.detail, isOnline ? "Ready to install" : "Not reachable for installing"] }
+        if phone != nil { notes.append("Syncs through Cloudflare") }
+        return notes
     }
 }
 

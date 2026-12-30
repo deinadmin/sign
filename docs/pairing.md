@@ -7,8 +7,8 @@ Ein gekoppeltes iPhone und der Mac haben dieselben Zertifikate und Store-Quellen
 | Verschlüsselung, Kopplung, Zusammenführen (beide Apps) | `sync/Sources/SignSync` |
 | Anmeldung bei Cloudflare, Worker einrichten (nur Mac) | `sync/Sources/SignCloud` |
 | Worker (Postfach) | `sync/Worker/worker.js` |
-| Mac-App | `mac/Sources/SyncCenter.swift`, `SyncView.swift`, `LinkCode.swift`, `SidebarDevice.swift` |
-| iPhone-App | `ios/Sign/Backend/Observable/SyncManager.swift`, `ios/Sign/Views/Settings/Sync/` |
+| Mac-App | `mac/Sources/SyncCenter.swift`, `SyncView.swift`, `LinkCode.swift`, `SidebarDevice.swift`, `DeviceView.swift`, `Inventory.swift` |
+| iPhone-App | `ios/Sign/Backend/Observable/SyncManager.swift`, `InstalledApps.swift` (gleicher Ordner), `ios/Sign/Views/Settings/Sync/` |
 | Kopplungslink, Zugriff auf `certs/` und Schlüsselbund | `signcli/ota.py`, `signcli/bridge.py` |
 
 ## Stand der Prüfung
@@ -19,7 +19,10 @@ Ein gekoppeltes iPhone und der Mac haben dieselben Zertifikate und Store-Quellen
 | Python-Teil, Signieren der mitgelieferten iPhone-App | `make test` |
 | Kopplung und Abgleich in beide Richtungen | Mac-App und iPhone-Simulator, Worker lokal hinter einem echten Tunnel |
 
-**Noch nicht geprüft:** Anmeldung und Einrichtung in einem echten Cloudflare-Konto, ein echtes iPhone mit Kamera, die Installation der iPhone-App aus der Seitenleiste oder über die Kopplungsseite, „Beim Anmelden öffnen“.
+| Schema erkennt installierte und gelöschte Apps | iPhone-Simulator mit einer kleinen Test-App |
+| Apps eines Geräts auslesen, Geräteseite | Mac-App mit einem echten iPad und Testdaten |
+
+**Noch nicht geprüft:** ein Update auf einem echten Gerät (vom Mac und vom iPhone aus), der Abgleich der App-Listen zwischen beiden echten Apps, Anmeldung und Einrichtung in einem echten Cloudflare-Konto, ein echtes iPhone mit Kamera, die Installation der iPhone-App aus der Seitenleiste oder über die Kopplungsseite, „Beim Anmelden öffnen“.
 
 ## Einrichten
 
@@ -68,7 +71,9 @@ Antworten des Servers: 202 noch warten, 200 gekoppelt, 403 abgelehnt, 409 ein an
 
 `mac/build.sh` baut zuerst die iPhone-App und legt sie als `Sign.ipa` in die Mac-App. Ein Release-Build ohne sie bricht ab. So passen beide Versionen immer zusammen.
 
-Beim Koppeln und beim Klick auf ein Gerät in der Seitenleiste (**Install Sign**) signiert der Mac diese Datei mit einem Zertifikat, das zum Gerät passt. Das Ergebnis liegt in `~/Library/Application Support/Sign/companion/`, bis sich App oder Zertifikat ändern. Ohne passendes Zertifikat klappt die Installation nicht, die Kopplung einer schon installierten App aber schon.
+Beim Koppeln und auf der Seite eines Geräts (**Install Sign**) signiert der Mac diese Datei mit einem Zertifikat, das zum Gerät passt. Das Ergebnis liegt in `~/Library/Application Support/Sign/companion/`, bis sich App oder Zertifikat ändern. Ohne passendes Zertifikat klappt die Installation nicht, die Kopplung einer schon installierten App aber schon.
+
+Die Build-Nummer der iPhone-App ist das Datum der letzten Änderung am Code (`ios/build.sh`). Daran erkennt der Mac beim Auslesen eines Geräts, ob dort eine ältere Version installiert ist, und zeigt Sign dann als erstes Update.
 
 Wer die Mac-App weitergibt, gibt damit auch die iPhone-App weiter. Sie steht unter der GPLv3: Die Lizenz liegt bei, der Quellcode von `ios/` und `sync/` muss angeboten werden.
 
@@ -99,6 +104,59 @@ Nicht abgeglichen werden das ausgewählte Zertifikat, der Sperrstatus, `.p12` oh
 - Würde ein Abgleich mehr als zwei und mehr als die Hälfte der Zertifikate oder Quellen löschen, fragt die App vorher.
 - Der Mac legt gelöschte Zertifikate in den Papierkorb.
 
+## Installierte Apps
+
+iOS verrät einer App nicht, was sonst installiert ist. Sign kombiniert darum mehrere Wege:
+
+1. **URL-Schema (iPhone):** Jede App, die Sign signiert, bekommt ein eigenes Schema `signapp-00` bis `signapp-23`. Mit `canOpenURL` sieht Sign, ob sie noch da ist. iOS 27 beachtet nur die ersten 25 Schemas in der `Info.plist` (gemessen im Simulator), eines davon braucht Sign für LocalDevVPN. Das iPhone vergibt sie von unten, der Mac von oben.
+2. **Geräteliste (Mac):** `devicectl` liest alle Apps, auch die ohne Schema. Der Mac meldet dem iPhone neue Versionen, neue Apps und gelöschte Apps.
+3. **Direkter Zugriff (iPhone):** Ist **Ohne Nachfrage installieren** an, liest Sign die Liste selbst von iOS (nächster Abschnitt): beim Öffnen von **Installiert** höchstens alle 30 Minuten und beim Herunterziehen immer. Fehlende Icons holt es dabei vom Home-Bildschirm.
+
+Beim Signieren schreibt Sign unter `SignMark` in die `Info.plist`: ursprüngliche Bundle-ID, Name und Version im Store, Kennung der Quelle (gekürzter SHA-256, nicht die Adresse), Team und Nummer des Schemas. Apps, die vorher signiert wurden, haben das nicht. Das iPhone kennt sie erst nach dem nächsten Signieren oder über den Mac.
+
+| Feld im Postfach | schreibt | Inhalt |
+|---|---|---|
+| `installed` | iPhone | seine Liste, mit der gewählten Quelle für Updates |
+| `sighting` | Mac | Zeitpunkt, gefundene Apps, gelöschte Apps (`gone`) |
+| `pairingFile` | Mac | Kopplungsdatei dieses iPhones |
+
+Als gelöscht gilt eine App nur, wenn sie in der vollständigen Liste fehlt und vor dem Auslesen installiert wurde. Der Mac schreibt nur, wenn sich etwas geändert hat.
+
+Der Mac liest gekoppelte Geräte alle 15 Minuten aus (im Stromsparmodus jede Stunde), auch nur in der Menüleiste. Dazu kommt es, wenn ein Gerät erreichbar wird, beim Öffnen seiner Seite und nach jeder Installation. Das Gerät muss per USB oder im selben WLAN erreichbar sein.
+
+## Ohne Nachfrage installieren
+
+Sign auf dem iPhone kann sich mit iOS verbinden wie ein gekoppelter Computer. Damit installiert, aktualisiert, löscht und listet es Apps selbst. Es braucht dafür zwei Dinge.
+
+**Kopplungsdatei:** Sie entsteht auf dem Mac (`mac/Sources/CablePairing.swift`), sobald ein gekoppeltes iPhone per Kabel verbunden ist. Das Kabel ist nur einmal nötig. Die Datei kommt verschlüsselt in das Postfach dieses iPhones und beim nächsten Abgleich an. Vor iOS 17.4 ist es die Datei, die auch der Finder benutzt. Man kann sie auch unter **Einstellungen → Installation** importieren. Erneuern geht auf der Seite des Geräts im Menü.
+
+**VPN:** iOS nimmt solche Verbindungen nur von außen an. Die Erweiterung `ios/Tunnel` ist ein VPN, das auf dem Gerät endet und die Pakete mit vertauschten Adressen zurückgibt. Es verlässt das Gerät nie und ist nur an, während Sign arbeitet. Ein anderes VPN wird dabei getrennt. Ob schon eines läuft, prüft Sign nicht: iOS betreibt eigene Tunnel, die sich davon nicht sicher unterscheiden lassen.
+
+Ablauf (`ios/Sign/Backend/Device/DeviceAccess.swift`):
+
+1. WLAN prüfen. Ohne WLAN startet Sign kein VPN und öffnet LocalDevVPN nicht. Beim Installieren fragt dann gleich iOS, alles andere meldet, dass WLAN fehlt. Auch Sign selbst lässt sich dann nicht aktualisieren.
+2. VPN starten. Läuft LocalDevVPN schon, nimmt Sign dieses und lässt es an.
+3. Port suchen: zuerst den vom letzten Mal, dann 49152, dann alle, die sich im lokalen Netz als `_remotepairing._tcp` melden. Vor iOS 17.4 ist es immer 62078.
+4. Verbinden und arbeiten. Gleichzeitige Aufgaben teilen sich die Verbindung.
+5. VPN aus, auch nach Fehlern und Abbruch.
+
+Die Seite einer installierten App (`InstalledInfoView.swift`) nutzt dieselbe Verbindung:
+
+| Dienst | liefert |
+|---|---|
+| `installation_proxy` | `Info.plist`, Rechte, Zertifikat und Größe (iOS zählt dafür einige Sekunden) |
+| `misagent` | Profile auf dem Gerät, daraus das Ablaufdatum |
+| `house_arrest` | alle Daten bei `get-task-allow`, sonst die Dokumente bei `UIFileSharingEnabled` |
+| `crashreportcopymobile` | Absturzberichte, auch die im Ordner `Retired` |
+
+Die Seiten für Dateien und Absturzberichte halten die Verbindung und damit das VPN offen, bis man sie verlässt oder Sign in den Hintergrund geht.
+
+Klappt etwas davon nicht, fragt iOS wie früher nach (Installationsserver), und Sign zeigt den Grund. Nur sich selbst kann Sign nicht auf diesem Weg aktualisieren, denn dabei wird es beendet.
+
+Das VPN braucht ein Profil mit `packet-tunnel-provider`, und zwar auch in der Erweiterung. Darum legen `signcli/ipa.py` und `SigningHandler.swift` das Profil in jede App-Erweiterung. Fehlt das Recht, benutzt Sign die App LocalDevVPN, falls sie installiert ist.
+
+iOS fragt beim Einschalten einmal nach dem VPN und einmal nach dem lokalen Netzwerk. Sign erklärt beides vorher.
+
 ## UDID und passendes Zertifikat
 
 Eine App kann die UDID ihres Geräts nicht lesen, der Mac sieht sie aber in der Geräteliste von Xcode. Er ordnet jedes gekoppelte iPhone einmal zu (Modell, bei mehreren gleichen auch der Name), merkt sich die UDID und legt sie verschlüsselt in das Postfach dieses iPhones. Dafür muss das Gerät einmal per USB oder WLAN sichtbar sein, während das Fenster von Sign offen ist.
@@ -125,6 +183,7 @@ Beide müssen nicht gleichzeitig an sein: Das iPhone legt seine Änderungen ins 
 - Ohne gültiges Token antwortet der Worker mit 404 und legt nichts an.
 - Der Stand des letzten Abgleichs (`sync.json`) enthält auf dem Mac keine Geheimnisse. Auf dem iPhone steht darin auch der Schlüssel des Postfachs. Die Datei liegt im geschützten Bereich der App und kommt nicht in Backups.
 - **Grenze des sechsstelligen Codes:** Die Kopplungsseite kommt durch den Tunnel. Wer sie dort verändern kann, also praktisch nur Cloudflare, käme an den QR-Schlüssel und könnte mit Rechenaufwand auch einen passenden Code erzeugen. Der Scanner in der iPhone-App lädt die Seite nicht und vermeidet das.
+- **Kopplungsdatei:** Sie gibt weitreichenden Zugriff auf das iPhone, zu dem sie gehört. Der Mac hält sie nur bis zum nächsten Abgleich im Speicher und speichert sie nicht. Auf dem iPhone liegt sie geschützt im privaten Bereich der App, nicht in Backups. Sie steht in keinem Protokoll. Welches iPhone sie bekommt, hängt an der Zuordnung der UDID oben: Koppelt man ein fremdes iPhone, das der Mac nicht kennt, vom selben Modell wie ein eigenes, könnte er beide verwechseln.
 - Ein verlorenes iPhone hat die Zertifikate bereits. Entkoppeln stoppt nur neue Daten, sonst hilft nur der Widerruf bei Apple.
 
 ## Testen ohne Cloudflare
